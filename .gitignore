@@ -1,0 +1,32 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Tool caches
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Production log files
+logs/
+
+# Source documents are downloaded by a script, never committed
+data/raw/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

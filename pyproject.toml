@@ -1,0 +1,22 @@
+[project]
+name = "bilingual-doc-agent-api"
+version = "0.1.0"
+description = "API for a bilingual (Arabic/English) document agent that answers questions with page-level citations."
+readme = "README.md"
+authors = [
+    { name = "Mohammad Almar'i", email = "mohammadalmarei@outlook.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.165.0",
+    "pydantic-settings>=2.16.3",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+    "ty>=0.0.110",
+]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
