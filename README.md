@@ -50,6 +50,7 @@ it is not read from `.env`) names the proxy to trust.
 ## Development
 
 ```bash
+uv run pre-commit install  # once per checkout: run the checks before each commit
 uv run ruff check .        # lint
 uv run ruff format .       # format
 uv run ty check            # type check
