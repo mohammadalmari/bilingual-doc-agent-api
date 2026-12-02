@@ -1,0 +1,47 @@
+# The checks that must pass before a commit (see README, "Development"),
+# run on GitHub for every push to main and every pull request, so that the
+# rule doesn't depend on anyone remembering it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch makes the older run pointless: stop it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The job only reads the code. It needs no other access to the repository.
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # uv installs Python itself, the version named in .python-version.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.3"
+          enable-cache: true
+
+      # --locked fails if uv.lock doesn't match pyproject.toml, so a
+      # dependency changed without updating the lock is caught here.
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Type check
+        run: uv run ty check
