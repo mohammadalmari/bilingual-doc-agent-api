@@ -68,6 +68,8 @@ that has lost its database.
   the first one decides how they are created.
 - **pgvector must be enabled per database.** `CREATE EXTENSION vector` acts
   on the database it is run in. The app does not run it; the tests run it
-  in the database they create.
+  in the database they create. A server with pgvector installed does not
+  enable it: a new development database needs `CREATE EXTENSION vector` run
+  in it once.
 - **The app does not check that pgvector is there at startup.** Only the
   connection is checked.

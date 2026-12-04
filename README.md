@@ -1,11 +1,11 @@
 # Bilingual Doc Agent — API
 
-A regulator holds thousands of Arabic and English PDFs and spreadsheets
-(regulations, annual reports, circulars), and staff lose hours hunting for
-answers in them. This agent lets them ask in Arabic or English and answers in
-the same language, with citations to the exact document and page. It runs on
-the customer's own infrastructure, including fully offline with a local model,
-because the data can't leave the country.
+A public portfolio demo: an agent that answers questions over 50–200 public
+government-style documents in Arabic and English (regulations, annual reports,
+circulars; PDFs and spreadsheets). A person asks in Arabic or English and gets
+an answer in the same language, with citations to the exact document and page.
+It runs with a hosted model or fully offline with a local model, chosen by
+configuration.
 
 This repository is the FastAPI service; the web UI lives in its own repository.
 
@@ -14,6 +14,13 @@ This repository is the FastAPI service; the web UI lives in its own repository.
 - [uv](https://docs.astral.sh/uv/) — dependency and environment management
 - [ruff](https://docs.astral.sh/ruff/) — linting and formatting
 - [ty](https://docs.astral.sh/ty/) — type checking
+
+The project pins Python 3.14 (`.python-version`). The libraries later work
+depends on were checked against it on 2026-12-04, before any was added: torch
+2.15.0, pymupdf 2.2, langgraph 1.2.25, sentence-transformers 6.3.0 and
+FlagEmbedding 1.4.2 (for BGE-M3 and `bge-reranker-v2-m3`) and openpyxl 3.1.5
+installed and imported on 3.14.4 (macOS arm64), and resolved as wheels for
+Linux x86_64. The pin was kept.
 
 ## Getting started
 
@@ -28,7 +35,9 @@ uv run fastapi dev
 The app needs a Postgres 16 or later with the
 [pgvector](https://github.com/pgvector/pgvector) extension available, and
 refuses to start when it cannot connect to it. The `pgvector/pgvector:pg16`
-image is one; point `DATABASE_URL` at it.
+image is one; point `DATABASE_URL` at it. Installed is not enabled: run
+`CREATE EXTENSION vector` once in that database (see
+[docs/concepts/database.md](docs/concepts/database.md)).
 
 The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8000/docs.
 
