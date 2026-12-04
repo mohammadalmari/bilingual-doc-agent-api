@@ -121,8 +121,8 @@ async def _test_database(
     async with server.connect() as connection:
         await connection.execute(text(f'CREATE DATABASE "{database_name}"'))
     try:
-        # An extension belongs to one database, so the one compose enables in
-        # the development database is not in this one.
+        # An extension belongs to one database, so having it in the server's
+        # other databases does not put it in this one.
         database = _one_off_engine(database_url)
         async with database.connect() as connection:
             await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
