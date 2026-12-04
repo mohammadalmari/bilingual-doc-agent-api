@@ -4,8 +4,8 @@
 
 How the app talks to Postgres: one async SQLAlchemy engine per app, opened
 when the app starts, and one session per request. The driver is psycopg 3.
-Sessions are SQLModel's, so tables can be declared as SQLModel classes when
-the first feature needs one; there are none yet.
+Sessions are SQLModel's, and tables are declared as SQLModel classes in the
+feature that owns them. Alembic migrations create them.
 
 ## Why does the app refuse to start without a database?
 
@@ -22,6 +22,8 @@ already been reported as started. The lifespan runs one query, so a wrong
 | Opening and closing the engine | The lifespan in `app/main.py` |
 | `DATABASE_URL` and how it is read | `app/core/settings/services.py` |
 | The health check | `app/core/health.py` |
+| Migrations | `alembic.ini`, `migrations/env.py`, `migrations/versions/` |
+| The tables | The `models.py` of the feature that owns them, such as `app/ingestion/models.py` |
 
 ## How it works
 
@@ -56,6 +58,38 @@ and hosting providers hand out the plain form, and SQLAlchemy would open it
 with psycopg2, which is not installed and not async. The value is a secret:
 it does not appear when the settings are printed.
 
+### Migrations
+
+```bash
+uv run alembic upgrade head                           # bring a database up to date
+uv run alembic revision --autogenerate -m "add ..."   # draft one from changed models
+```
+
+The tables are created by Alembic, not by the app at startup. The
+alternative, `SQLModel.metadata.create_all`, makes missing tables and
+never changes an existing one, and the tables here will change: a
+full-text column, a language per chunk, tables for spreadsheets.
+
+- **The connection string is the app's.** `migrations/env.py` reads
+  `DATABASE_URL` through the settings; `alembic.ini` holds none. It
+  connects with the same psycopg driver, used synchronously.
+- **A model module must be imported in `migrations/env.py`** for
+  `--autogenerate` to see its tables.
+- **Models and migrations change together.** `uv run alembic check` says
+  whether the database `.env` names matches the models, and
+  `tests/core/test_migrations.py` does the same for the test database, so
+  a model changed without a migration fails the suite.
+- **Indexes are declared on the model too**, the vector index included.
+  An index that only a migration knows is one `--autogenerate` offers to
+  drop: the first version of `0001` had the vector index that way.
+- **Read a generated migration before keeping it.** Autogenerate compares
+  an index by its name and columns, not by its method or its `WHERE`.
+- **Files are numbered**, `0001_corpus_tables.py`, so a listing shows the
+  order.
+- **The app does not check the schema at startup.** Against a database
+  that was not migrated it starts, and a question ends in an `error`
+  event.
+
 ### The health check
 
 `GET /health` runs `SELECT 1` through a request's session and answers 503
@@ -64,8 +98,10 @@ that has lost its database.
 
 ## What a first-time reader should know
 
-- **Migrations do not exist yet.** There are no tables. The ticket that adds
-  the first one decides how they are created.
+- **Enable pgvector before migrating.** The first migration declares a
+  `vector` column and fails with `type "vector" does not exist` in a
+  database without the extension. The migration does not create it:
+  that needs a right the app's database user should not have.
 - **pgvector must be enabled per database.** `CREATE EXTENSION vector` acts
   on the database it is run in. The app does not run it; the tests run it
   in the database they create. A server with pgvector installed does not

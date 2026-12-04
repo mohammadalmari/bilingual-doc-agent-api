@@ -1,0 +1,84 @@
+"""
+Which models the app is wired to: the ones its settings name. Over HTTP for
+the embedding model, with an app of its own whose settings name a model that
+exists nowhere; by looking at the client for the chat model, which is built
+but never called (calling it would be a request to the provider).
+"""
+
+import socket
+from typing import Any, NoReturn
+
+import pytest
+from asgi_lifespan import LifespanManager
+from fastapi import FastAPI
+from httpx import AsyncClient
+from langchain_anthropic import ChatAnthropic
+from starlette.requests import Request
+
+from app.answering.chat_model import get_chat_model
+from app.core.settings import Settings
+from app.ingestion.embedder import get_embedder
+from app.main import create_app
+from tests.answering.conftest import ScriptedChatModel
+from tests.helpers import ask
+
+pytestmark = pytest.mark.anyio
+
+# Not on Hugging Face and not on disk. The tests must not load a real model,
+# and one a developer has downloaded would be loaded.
+EMBEDDING_MODEL = "test/not-a-real-model"
+CHAT_MODEL = "claude-not-the-default"
+
+
+@pytest.fixture(scope="module")
+def settings_overrides() -> dict[str, Any]:
+    return {"embedding_model": EMBEDDING_MODEL, "chat_model": CHAT_MODEL}
+
+
+async def test_a_question_does_not_download_an_embedding_model_that_is_not_on_disk(
+    app: FastAPI,
+    client: AsyncClient,
+    chat_model: ScriptedChatModel,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fetching gigabytes inside a request, from the network, is never right."""
+    # Take the stand-in away: this test is about the app's own embedder.
+    del app.dependency_overrides[get_embedder]
+    # A patch, to see an attempt to go out and to stop it going anywhere.
+    # The database driver does not connect through Python's sockets.
+    attempts: list[object] = []
+
+    def refuse(_socket: socket.socket, address: object) -> NoReturn:
+        attempts.append(address)
+        raise OSError("The tests have no network")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+    events = await ask(client, "How much pipeline was replaced?")
+
+    assert attempts == []
+    assert [name for name, _ in events] == ["status", "error"]
+    assert EMBEDDING_MODEL not in str(events)
+    assert EMBEDDING_MODEL in caplog.text
+    assert chat_model.prompts == []
+
+
+async def test_a_debug_app_starts_with_no_key_for_the_chat_model(settings: Settings) -> None:
+    """So that everything but answering can be worked on without one."""
+    keyless = settings.model_copy(update={"anthropic_api_key": None})
+    app = create_app(keyless)
+
+    async with LifespanManager(app):
+        model = app.state.chat_model
+
+    assert isinstance(model, ChatAnthropic)
+
+
+async def test_the_chat_model_is_the_hosted_one_the_settings_name(app: FastAPI) -> None:
+    del app.dependency_overrides[get_chat_model]
+
+    model = get_chat_model(Request({"type": "http", "app": app}))
+
+    assert isinstance(model, ChatAnthropic)
+    assert model.model == CHAT_MODEL

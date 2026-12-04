@@ -1,0 +1,21 @@
+# Features
+
+One page per folder under `app/`: what the folder owns, the rules that are
+easy to break in it, and the decisions behind it. `app/core/` has no page;
+what it holds is covered by the [concepts](../concepts/index.md).
+
+| Page | What it covers |
+| ---- | -------------- |
+| [Ingestion](ingestion.md) | The corpus tables, the three stages (extract, chunk, embed) and the command that runs them, the embedding model |
+| [Retrieval](retrieval.md) | The retrieval function: from a question to the passages nearest to it |
+| [Answering](answering.md) | `POST /questions`, the stream contract, the chat model interface, turning passage handles into citations |
+
+A question passes through all three: ingestion filled the tables, retrieval
+finds passages in them, answering shows the passages to the chat model and
+streams the cited answer. [Citations](../concepts/citations.md) follows one
+citation through them.
+
+## Adding a feature
+
+Create the page with the feature outline (see the `documentation` skill) and
+add a row here.

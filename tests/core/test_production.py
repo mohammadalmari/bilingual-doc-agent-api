@@ -64,18 +64,36 @@ async def test_responses_tell_the_browser_to_stay_on_https(client: AsyncClient) 
 
 # --- settings that refuse to load ---
 
+# Production settings that load. Each refused case below changes one thing,
+# so that it is refused for that thing and not for another.
+ACCEPTED: dict[str, Any] = {"allowed_hosts": [HOST], "ANTHROPIC_API_KEY": "not-a-key"}
+
+
+def test_production_settings_with_hosts_and_a_key_load() -> None:
+    settings = Settings(_env_file=None, debug=False, **ACCEPTED)
+
+    assert settings.allowed_hosts == [HOST]
+
 
 @pytest.mark.parametrize(
-    "values",
+    "changed",
     [
-        {},  # no hosts at all
+        {"allowed_hosts": []},  # no hosts at all
         {"allowed_hosts": ["*"]},  # any host
-        {"allowed_hosts": [HOST], "cors_allowed_origins": ["*"]},  # any origin
-        {"allowed_hosts": [HOST], "cors_allowed_origins": ["docs.example.com"]},  # no scheme
+        {"cors_allowed_origins": ["*"]},  # any origin
+        {"cors_allowed_origins": ["docs.example.com"]},  # no scheme
+        {"ANTHROPIC_API_KEY": None},  # the hosted chat model with no key to call it
     ],
 )
-def test_production_settings_that_would_open_the_app_up_are_refused(
-    values: dict[str, Any],
+def test_production_settings_that_would_open_the_app_up_or_cannot_answer_are_refused(
+    changed: dict[str, Any],
 ) -> None:
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, debug=False, **values)
+        Settings(_env_file=None, debug=False, **(ACCEPTED | changed))
+
+
+def test_debug_settings_load_without_a_chat_model_key() -> None:
+    """A developer can start the app and work on everything but answering."""
+    settings = Settings(_env_file=None, debug=True, ANTHROPIC_API_KEY=None)
+
+    assert settings.anthropic_api_key is None

@@ -8,6 +8,7 @@ than swapping settings classes per environment.
 - ``environment``: env loading, DEBUG, ALLOWED_HOSTS
 - ``security``: HTTPS/HSTS, request limits, CORS, headers
 - ``services``: database, logging
+- ``models``: the embedding model, the chat model and its credential
 
 Modules only ever import from ``environment``, never from each other.
 
@@ -30,11 +31,12 @@ from typing import Annotated
 
 from fastapi import Depends
 
+from .models import ModelsSettings
 from .security import SecuritySettings
 from .services import ServicesSettings
 
 
-class Settings(SecuritySettings, ServicesSettings):
+class Settings(SecuritySettings, ServicesSettings, ModelsSettings):
     """Every setting in one object."""
 
 

@@ -28,7 +28,8 @@ From this `api/` directory:
 
 ```bash
 uv sync
-cp .env.example .env   # then set DATABASE_URL in it
+cp .env.example .env         # then set DATABASE_URL and ANTHROPIC_API_KEY
+uv run alembic upgrade head  # create the tables
 uv run fastapi dev
 ```
 
@@ -36,8 +37,30 @@ The app needs a Postgres 16 or later with the
 [pgvector](https://github.com/pgvector/pgvector) extension available, and
 refuses to start when it cannot connect to it. The `pgvector/pgvector:pg16`
 image is one; point `DATABASE_URL` at it. Installed is not enabled: run
-`CREATE EXTENSION vector` once in that database (see
-[docs/concepts/database.md](docs/concepts/database.md)).
+`CREATE EXTENSION vector` once in that database, before the migrations
+(see [docs/concepts/database.md](docs/concepts/database.md)).
+
+A question needs something to answer from. Put a PDF in, one stage at a
+time (see [docs/features/ingestion.md](docs/features/ingestion.md)):
+
+```bash
+uv run python -m app.ingestion extract report.pdf --id report-2023 --title-en "Annual Report 2023"
+uv run python -m app.ingestion chunk
+uv run python -m app.ingestion embed
+```
+
+The first `embed` downloads the embedding model, BGE-M3, about 2.3 GB,
+into the Hugging Face cache. The app itself never downloads it. Then ask:
+
+```bash
+curl -N http://127.0.0.1:8000/questions -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'
+```
+
+The answer streams as server-sent events, with a citation to the document
+and page for every sentence (see
+[docs/features/answering.md](docs/features/answering.md)). The chat model
+is Claude and needs `ANTHROPIC_API_KEY`; without it the app starts in
+debug mode and a question ends in an `error` event.
 
 The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8000/docs.
 
@@ -46,8 +69,8 @@ The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8
 Settings are read from environment variables, falling back to `api/.env`; see
 `.env.example` for every variable. `FASTAPI_DEBUG` is the one switch between
 development and production behaviour, and production is the default: without
-`FASTAPI_DEBUG=true` the app refuses to start unless `FASTAPI_ALLOWED_HOSTS` is
-set, serves no interactive docs, redirects HTTP to HTTPS, and only allows the
+`FASTAPI_DEBUG=true` the app refuses to start unless `FASTAPI_ALLOWED_HOSTS`
+and `ANTHROPIC_API_KEY` are set, serves no interactive docs, redirects HTTP to HTTPS, and only allows the
 CORS origins you list.
 
 ### Running in production
@@ -69,6 +92,8 @@ uv run ruff check .        # lint
 uv run ruff format .       # format
 uv run ty check            # type check
 uv run pytest              # tests; add --cov for coverage and its minimum
+uv run alembic upgrade head  # apply the migrations to the database .env names
+uv run alembic check         # do the models and that database agree?
 ```
 
 The tests need a Postgres with pgvector too: `TEST_DATABASE_URL`, or

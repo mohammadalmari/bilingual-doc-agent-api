@@ -8,9 +8,16 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncer>=0.0.20",
     "fastapi[standard]>=0.165.0",
+    "langchain-anthropic>=1.8.0",
+    "langchain-core>=1.9.0",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
+    "pymupdf>=2.2",
+    "sentence-transformers>=6.3.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "sqlmodel>=0.0.50",
 ]

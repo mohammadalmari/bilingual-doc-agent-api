@@ -1,0 +1,81 @@
+# Citations
+
+## What is this?
+
+Every sentence of an answer carries citations: links to the document and
+the place in it that the sentence rests on. The place is a locator, which
+for a PDF is one page. The chat model never writes a document's name or a
+page. It names passage handles, and the server turns each handle it
+actually showed into a citation.
+
+## Why handles, and why two page numbers?
+
+A model asked for "the document and page" will sometimes write a page that
+looks right and is wrong, and nothing in its output tells the two apart.
+A handle is checkable: either the server showed a passage under `P3` for
+this question or it did not. One it did not show is stripped (ADR 2).
+
+A page has two numbers because documents number their own pages. The
+third sheet of a report with a cover and a foreword may be printed as
+"1". A viewer has to open the physical page, 3; a person reading the
+citation expects the printed one. The locator carries both, and only the
+physical number identifies the page (ADR 1).
+
+## Where the code is
+
+| What | Where |
+| ---- | ----- |
+| The physical page and its label, read from the PDF | `app/ingestion/extract.py` |
+| A chunk tied to exactly one page | `app/ingestion/chunk.py`, the `chunk` table |
+| A passage with its document and page | `app/retrieval/service.py` |
+| Handles made for one question | `make_handles` in `app/answering/service.py` |
+| What the model is shown and must return | `app/answering/prompt.py` |
+| A handle checked and turned into a citation | `_finish` and `_citation` in `app/answering/service.py` |
+| The citation's shape | `app/answering/events.py` |
+
+## How it works
+
+### At ingestion
+
+`extract` stores each physical page with its number, from 1, and the label
+the PDF defines for it, if any. `chunk` cuts each page on its own, so a
+chunk has one page.
+
+### For a question
+
+Retrieval returns passages, each with its chunk's text, the document's id
+and titles, and the page's number and label. Answering labels them `P1`,
+`P2`, … and shows the model only `<passage handle="P1">` and the text.
+
+The model returns sentences, each with a list of handles. For each
+sentence the server keeps the handles that are keys of this question's
+passages, once each, and builds a citation from the passage: handle,
+document id, document title in both languages, locator, and a snippet of
+the passage's start.
+
+### What the reader gets
+
+```json
+{
+  "handle": "P1",
+  "document_id": "example-water-report-2023",
+  "document_title": {"en": "Example Water Authority Annual Report 2023", "ar": null},
+  "locator": {"type": "page", "page": 3, "page_label": "1"},
+  "snippet": "Network maintenance\n\nThe authority replaced 42 kilometres of pipeline in 2023…"
+}
+```
+
+## What a first-time reader should know
+
+- **A handle means something for one question only.** `P1` is the nearest
+  passage of that question. Nothing stores it.
+- **`page_label` is for showing, never for looking up.** It can be null,
+  repeat within a document, or be a roman numeral.
+- **A sentence with no surviving handle is not in the final answer**, even
+  though its text was streamed. See
+  [answering](../features/answering.md#the-stream-contract).
+- **`locator.type` is always `page` today.** Sheets add a second type;
+  a client should read the type before the fields.
+- **A citation says where the passage is, not that the sentence is
+  true.** The model can cite a real passage for a claim the passage does
+  not make. Checking that is the eval harness's job, not this code's.

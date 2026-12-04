@@ -4,7 +4,8 @@
 
 The tests run against the real app, built by `create_app()` with test
 settings, and a real Postgres with pgvector. Each run creates a database of
-its own, empties its tables after every test, and drops it at the end.
+its own, builds its tables with the app's migrations, empties them after
+every test, and drops it at the end. No test loads or calls a real model.
 
 The rules for writing tests are in the
 [testing skill](../../.agents/skills/testing/SKILL.md). This page is about
@@ -29,8 +30,10 @@ names.
 | pytest options | `pytest.toml` |
 | Coverage settings and the minimum | `.coveragerc` |
 | Shared fixtures | `tests/conftest.py` |
-| Shared constants | `tests/helpers.py` |
-| Tests, in a folder per feature that mirrors `app/` | `tests/core/` |
+| Shared constants, the stand-in embedding model, reading an event stream | `tests/helpers.py` |
+| Tests, in a folder per feature that mirrors `app/` | `tests/core/`, `tests/ingestion/`, `tests/retrieval/`, `tests/answering/` |
+| The scripted chat model | `tests/answering/conftest.py` |
+| Fixture documents, and the scripts that wrote them | `tests/fixtures/` |
 | The database CI uses | `.github/workflows/ci.yml` |
 
 ## How the tests are set up
@@ -46,6 +49,10 @@ the `vector` extension.
 With pytest-xdist each worker is its own session, so each creates its own
 database.
 
+After creating the database and enabling `vector` in it, the fixtures run
+the migrations to the newest one. The tests therefore run against the
+schema a deployment has, and a broken migration fails every test.
+
 ### One shared app
 
 Building an app opens a connection pool, so the tests share one. A module
@@ -59,6 +66,33 @@ the same database; `tests/core/test_production.py` does.
 | `app` | The app, for `dependency_overrides` |
 | `db` | A session from the app's own factory. Commit what a request should see |
 | `settings` | The settings the app was built with |
+| `embedder` | The stand-in embedding model, for a test that ingests |
+| `english_report` | The English fixture PDF put through the three real stages. Gives the document's id |
+| `chat_model` (in `tests/answering/`) | The scripted chat model the app will use. Set its `script` |
+
+### Models are stand-ins
+
+- **The embedding model** is `HashingEmbedder`: each word of a text is
+  hashed to one of the 1024 dimensions. Texts that share words come out
+  near each other, and the same text gives the same vector in every
+  process. It is installed for every test.
+- **The chat model** is `ScriptedChatModel`: a test lists the sentences
+  to write and, for each, a phrase from the document; the model cites the
+  passage it was shown that contains the phrase. It streams its reply a
+  few characters at a time, as JSON, the way a provider's structured
+  output arrives. A test that reaches the chat model without scripting it
+  fails with a message that says so.
+
+### The fixture PDF
+
+`tests/fixtures/english-report.pdf` is a five-page report of an authority
+that does not exist, written for the tests by
+`tests/fixtures/make_english_report.py` (run it with
+`uv run python -m tests.fixtures.make_english_report` to write the file
+again). Its front matter is numbered in roman numerals, so the page the
+document calls "1" is physical page 3, and one page is long enough to be
+cut into two chunks. It is the only kind of PDF that is committed: files
+of the corpus never are.
 
 ### What is reset after every test
 
@@ -75,8 +109,9 @@ are pinned, and production-mode log files go to a temporary folder.
 ## The coverage minimum
 
 `.coveragerc` counts branches as well as lines and fails the run below 90%.
-The total was 97.98% when it was set, with 20 tests. Coverage shows what no
-test reaches; it does not show that a reached line is checked.
+The total was 97.98% when it was set, with 20 tests, and 98.23% with 108.
+Coverage shows what no test reaches; it does not show that a reached line
+is checked.
 
 ## Commands
 
@@ -97,6 +132,13 @@ uv run pytest -p randomly --randomly-seed=<n>  # repeat a random order
   again when the suite has many.
 - **A table a test creates stays until the run ends.** It is emptied, not
   dropped. `leftovers` in `tests/core/test_database.py` is one.
+- **One test takes about eight seconds of an eleven-second run**:
+  `tests/answering/test_models.py` imports sentence-transformers, and
+  with it torch, to see that the app does not download a model. Nothing
+  else imports them.
+- **The scripted chat model reads the prompt.** It finds the passages by
+  the `<passage handle="…">` layout. A change to how passages are shown
+  breaks it in one place, `tests/answering/conftest.py`.
 - **The order is random** (pytest-randomly). The seed is printed at the
   top of a run that is not `-q`; pass it back to repeat the order.
 - **A run that is killed leaves its database behind.** It is named

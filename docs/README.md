@@ -7,16 +7,20 @@ How the API works and why it is built the way it is. The
 | ------- | ------------- |
 | [API overview](api.md) | Every route, what it needs, and where the full reference is |
 | [Concepts](concepts/index.md) | Topics that span several parts of the code |
-
-There are no feature pages yet: `app/` holds only `core/`. The first feature
-folder adds `features/index.md` and its own page.
+| [Features](features/index.md) | One page per folder under `app/`: what it owns, its rules, and the decisions behind it |
 
 ## Which page do I want?
 
 - "How do I call this endpoint?" Open `/docs` on a running server, or see
   the [API overview](api.md).
-- "How does the app reach Postgres, and who commits?" The
-  [database](concepts/database.md) page.
+- "Why does the model never write a page number?" The
+  [citations](concepts/citations.md) page.
+- "How do I get a PDF into the database?" The
+  [ingestion](features/ingestion.md) page.
+- "Which events does a question produce, and in what order?" The
+  [answering](features/answering.md) page.
+- "How does the app reach Postgres, who commits, and how are tables
+  made?" The [database](concepts/database.md) page.
 - "Which database do the tests run in, and what is reset between them?" The
   [testing](concepts/testing.md) page.
 

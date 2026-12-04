@@ -10,8 +10,18 @@ FastAPI from the code, so it cannot go out of date:
 
 Both are served in debug mode only.
 
+## Conventions
+
+- **No login yet.** Every route can be called by anyone who can reach the
+  app.
+- **A body that breaks a field's rule is a 422** in FastAPI's own shape,
+  before any work is done.
+- **A streaming route answers 200 and then streams.** Once the stream has
+  started, a failure is an `error` event, not a status code.
+
 ## Routes
 
 | Route | Needs | What it is for |
 | ----- | ----- | -------------- |
 | `GET /health` | Nothing | Readiness, for load balancers. 200 only when the app can also query the database, 503 otherwise |
+| `POST /questions` | Nothing | Ask a question in Arabic or English. Streams the answer as server-sent events with a citation for every sentence. The events and their order are on the [answering](features/answering.md#the-stream-contract) page |
