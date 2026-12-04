@@ -44,7 +44,43 @@ truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.
   `@override` on overridden methods, no `Any` leaking through.
 - **Comments** say why, not what. Keep them short.
 
+## Workflow
+
+A change that alters behaviour goes through these steps, in this order. The
+[implement](.agents/skills/implement/SKILL.md) skill has the detail for each;
+read it before starting a ticket.
+
+1. **Understand** the ticket: its criteria, and the cases to test.
+2. **Implement** it, following the skill for what you are writing.
+3. **Check**: format, lint, types (the commands above).
+4. **Run it** the way its caller will, and keep the output.
+5. **Test** it: one test per case, each seen to fail once.
+6. **Review**: a code review and a security review, each by a separate
+   agent that has not seen your reasoning. Fix what is real.
+7. **Document** it, in the same commit.
+
+Tickets, the glossary and the ADRs live in the workspace folder that holds
+this repo: `../.scratch/<feature>/issues/`, `../GLOSSARY.md`, `../docs/adr/`.
+Use the glossary's terms in names and docs, and say so before contradicting
+an ADR.
+
 ## Skills
 
-Read [.agents/skills/fastapi](.agents/skills/fastapi) before writing FastAPI
-code.
+Read the one that applies before writing. They are in
+[.agents/skills](.agents/skills).
+
+| Skill | Read it before |
+| ----- | -------------- |
+| `implement` | Starting a ticket, feature or fix |
+| `fastapi` | Writing routes, dependencies, Pydantic models, streaming |
+| `testing` | Writing or changing tests, or fixing a bug |
+| `documentation` | Writing docs, or adding a feature, route or setting |
+
+## Claude Code
+
+- The two reviewers are [.claude/agents/code-reviewer.md](.claude/agents/code-reviewer.md)
+  and [.claude/agents/security-reviewer.md](.claude/agents/security-reviewer.md).
+  Both are read-only.
+- Hooks in [.claude/settings.json](.claude/settings.json) format each Python
+  file after an edit, and stop a turn from ending while changed Python fails
+  format, lint or types. They back step 3 up; they don't replace it.
