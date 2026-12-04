@@ -1,0 +1,17 @@
+# Read by `uv run pytest --cov`, which CI runs. Kept in its own file, like
+# ruff.toml and pytest.toml, rather than in pyproject.toml.
+
+[run]
+source = app
+# A branch no test takes (the `else` of a refusal, say) is as untested as a
+# line no test reaches.
+branch = true
+
+[report]
+# The total was 97.98% when this was set; 90 leaves room for code that is
+# hard to reach (startup failures, scripts) without letting a feature with
+# no tests through unnoticed for long. CI fails below it. Lower it only with
+# a reason in the commit message.
+fail_under = 90
+show_missing = true
+skip_covered = true

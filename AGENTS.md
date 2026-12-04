@@ -22,7 +22,11 @@ same ones):
 uv run ruff format .
 uv run ruff check .
 uv run ty check
+uv run pytest --cov
 ```
+
+The tests need a Postgres with pgvector: `TEST_DATABASE_URL` in `.env`, or
+`DATABASE_URL` when that is not set.
 
 Fix the cause of a failure rather than suppressing it. When a suppression is
 truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.
@@ -37,6 +41,9 @@ truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.
   `environment`, never from each other. Read settings through `get_settings()`
   or a `SettingsDep` parameter; tests swap them with
   `app.dependency_overrides[get_settings]`.
+- **Database.** One engine per app, opened by the lifespan in
+  [app/main.py](app/main.py). Routes get a session through `SessionDep` from
+  [app/core/database.py](app/core/database.py) and commit what they write.
 - **Production is the default.** `FASTAPI_DEBUG` is the only dev/prod switch;
   don't add another. Don't loosen the security middleware, request size limit,
   allowed hosts or CORS allow-list for convenience.

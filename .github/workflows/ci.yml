@@ -1,4 +1,5 @@
 # The checks that must pass before a commit (see README, "Development"),
+# and the tests with a coverage minimum,
 # run on GitHub for every push to main and every pull request, so that the
 # rule doesn't depend on anyone remembering it.
 name: CI
@@ -21,6 +22,27 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
+    # The same image the README names: Postgres 16 with pgvector installed.
+    # The password is for a database that lives as long as this job and is
+    # reachable only from its runner.
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.2-pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Where the tests find Postgres (see tests/conftest.py). They create and
+      # drop a database of their own, with a random name.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
 
     steps:
       - uses: actions/checkout@v6
@@ -45,3 +67,8 @@ jobs:
 
       - name: Type check
         run: uv run ty check
+
+      # --cov reads .coveragerc, which sets the minimum: the step fails if
+      # the tests pass but reach less of app/ than that.
+      - name: Tests
+        run: uv run pytest --cov

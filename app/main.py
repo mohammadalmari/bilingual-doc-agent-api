@@ -1,5 +1,10 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
+from app.core import health
+from app.core.database import check_connection, create_engine, create_session_factory
 from app.core.logs import configure_logging
 from app.core.security import install_security
 from app.core.security.middleware import OPENAPI_URL
@@ -17,6 +22,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings)
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        # Opened here, not in create_app: the pool belongs to the event loop
+        # that serves the requests, and importing this module must not connect.
+        engine = create_engine(settings)
+        try:
+            # Creating an engine doesn't connect. Without this an unreachable
+            # database would only show up on the first request.
+            await check_connection(engine)
+            app.state.engine = engine
+            app.state.sessions = create_session_factory(engine)
+            yield
+        finally:
+            await engine.dispose()
+
     app = FastAPI(
         title="Bilingual Doc Agent",
         debug=settings.debug,
@@ -24,12 +44,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # switch turns /openapi.json, /docs and /redoc off outside DEBUG.
         openapi_url=OPENAPI_URL if settings.docs_enabled else None,
         max_body_size=MAX_BODY_SIZE,
+        lifespan=lifespan,
     )
     install_security(app, settings)
-
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    app.include_router(health.router)
 
     return app
 

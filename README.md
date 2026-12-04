@@ -21,9 +21,14 @@ From this `api/` directory:
 
 ```bash
 uv sync
-cp .env.example .env
+cp .env.example .env   # then set DATABASE_URL in it
 uv run fastapi dev
 ```
+
+The app needs a Postgres 16 or later with the
+[pgvector](https://github.com/pgvector/pgvector) extension available, and
+refuses to start when it cannot connect to it. The `pgvector/pgvector:pg16`
+image is one; point `DATABASE_URL` at it.
 
 The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8000/docs.
 
@@ -54,4 +59,10 @@ uv run pre-commit install  # once per checkout: run the checks before each commi
 uv run ruff check .        # lint
 uv run ruff format .       # format
 uv run ty check            # type check
+uv run pytest              # tests; add --cov for coverage and its minimum
 ```
+
+The tests need a Postgres with pgvector too: `TEST_DATABASE_URL`, or
+`DATABASE_URL` when that is not set. They create a database of their own on
+that server and drop it afterwards, so development data is never touched. See
+[docs/concepts/testing.md](docs/concepts/testing.md).
