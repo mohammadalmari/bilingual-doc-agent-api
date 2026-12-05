@@ -1,7 +1,8 @@
 # Answering
 
 `app/answering/`: answering a question from retrieved passages, as a
-stream of events with a citation for every sentence.
+stream of events with a citation for every sentence, or a refusal when
+the corpus does not contain the answer.
 
 ## What it owns
 
@@ -18,7 +19,8 @@ stream of events with a citation for every sentence.
 | `router.py` | The route: the question's limits, the events as server-sent events |
 | `service.py` | The answering function, `answer_question`: from a question to events. Turning handles into citations |
 | `events.py` | The stream contract: one class per event |
-| `prompt.py` | What the chat model is shown and the shape it must return |
+| `prompt.py` | What the chat model is shown, the shape it must return, and the retry's message |
+| `refusal.py` | The refusal's wording in each language, and `question_language`, which picks one |
 | `chat_model.py` | `build_chat_model`, which picks the model from the settings; `ChatModelDep` |
 
 ## The stream contract
@@ -33,7 +35,9 @@ reference (`/docs`); the order is fixed here:
 4. one `final`
 
 An `error` ends the stream instead, at any point. A stream ends with
-exactly one `final` or one `error`.
+exactly one `final` or one `error`. A refusal at the threshold comes
+straight after `status` `searching`: the model is not asked, so there is
+no `answering` step.
 
 - **`final` replaces the streamed text.** A sentence none of whose handles
   was shown is streamed as tokens, since its handles arrive after its
@@ -42,6 +46,10 @@ exactly one `final` or one `error`.
 - **A citation's locator has both page numbers**: `page`, the physical
   page a viewer opens, and `page_label`, what the document prints there.
   See [citations](../concepts/citations.md).
+- **A refusal is a `final` with `refusal` true**, an `answer` that says
+  the documents do not contain the answer, in the language of the
+  question, and no sentences or citations. It replaces whatever was
+  streamed, as any `final` does. An answer has `refusal` false.
 - **`final.citations` holds each handle once**, while a `citation` event
   is sent each time a sentence uses a handle.
 - **An `error` message is safe to show.** It never carries the reason;
@@ -49,11 +57,40 @@ exactly one `final` or one `error`.
   database error is logged without its parameters
   ([database](../concepts/database.md#one-engine-opened-at-startup)).
 
+## Refusal
+
+A **Refusal** comes from one of three places, checked in this order:
+
+1. **No passage reaches the re-ranker threshold.** The model is not
+   called. No passages at all (nothing ingested, or a filter nothing
+   passes) is the same case.
+2. **The model sets `answerable` to false.** The prompt asks it to decide
+   first whether the passages answer the question as asked (the year, the
+   entity, the figure), and `answerable` comes first in the schema so the
+   decision is made before any sentence. Text it writes anyway is not
+   streamed and not kept.
+3. **A sentence is left with no shown handle, or there is no sentence.**
+   The model is asked once more, shown its own reply and why it cannot
+   stand (ADR 2). If the second reply is no better, or says
+   `answerable` false, the answer is a refusal.
+
+The language is `question_language` in `refusal.py`: Arabic when the
+question has more Arabic words than words in any other script, English
+otherwise. It reads the question, not a model, because layer one must not
+call one.
+
 ## Settings
 
 Which chat model answers is two settings, the provider and the model's
 name, with the provider's key as a third; see `.env.example`. The hosted
 model is Claude, through `langchain-anthropic`.
+
+The re-ranker threshold is `FASTAPI_RERANKER_THRESHOLDS`, a JSON object
+from re-ranker model to threshold, because each model scores on its own
+scale. The app does not start, in debug either, without a threshold for
+the re-ranker it is set to use, so a change of `FASTAPI_RERANKER_MODEL`
+comes with an entry here. Setting the variable replaces the whole default
+map.
 
 ## Rules that are easy to break
 
@@ -69,6 +106,14 @@ model is Claude, through `langchain-anthropic`.
 - **A sentence's handles are read only when the sentence is finished**:
   when the next one starts or the output ends. Before that a handle may be
   half written, and `P1` is a prefix of `P12`.
+- **The retry is not streamed.** Its tokens would be joined to the first
+  reply's in the client, which has no event that clears text; its answer
+  or refusal arrives in `final` alone. The first reply's tokens and
+  citations stay streamed, and `final` replaces them.
+- **The model's reply goes back to it as data in the retry.** It may quote
+  a passage, so it is escaped like one (`build_retry`), and a handle in
+  the second reply is checked against the passages shown, as in the
+  first.
 - **A reply that stopped early is an error, not an answer.** Output cut
   off by the token limit still parses as far as it got. `_Reply` reads
   why the model stopped, and anything but a normal end ends the stream
@@ -101,12 +146,24 @@ model is Claude, through `langchain-anthropic`.
   tell.
 - **The handles are `P1`, `P2`, … in retrieval order, per question.** They
   mean nothing outside the question they were made for.
-- **A sentence left with no shown handle is dropped** rather than kept
-  uncited. An answer here is only what a reader can check.
-- **No supported sentence, or no passages at all, ends in `error`** with
-  the message "No answer could be supported by the documents." A refusal,
-  marked as one on `final`, is the refusal ticket's; until then the
-  stream has no other way to say it.
+- **A sentence left with no shown handle makes the whole answer retried,
+  then refused**, not dropped from it (ADR 2). The first version dropped
+  the sentence and kept the rest; an answer missing the sentence the
+  model meant to write can mislead as much as an uncited one.
+- **A refusal is a `final`, not an `error`.** It is an answer: the
+  documents were searched and do not contain one. `error` is kept for
+  what failed.
+- **Two layers, not the model alone.** Without the threshold every
+  question costs a model call, and the model is asked to answer from
+  passages that are merely the best there are. Without the flag, a
+  near-miss (the right topic, the wrong year) is answered: its passages
+  score well.
+- **The threshold is configuration per re-ranker model, not one number.**
+  A threshold tuned for one model means nothing on another's scale; a
+  single setting would carry a stale threshold across a model change.
+- **The language is counted in words, not letters.** By letters, an
+  English question naming an Arabic ministry in full was refused in
+  Arabic.
 - **The key is required to start in production, not in debug.** A
   production process that cannot answer must not start, the same way it
   will not start without its allowed hosts. In debug everything but
@@ -122,7 +179,21 @@ model is Claude, through `langchain-anthropic`.
 ## Known costs and limits
 
 - **Error messages are in English only**, whatever the question's
-  language.
+  language. Refusals are in both.
+- **The threshold is not tuned.** The default for `bge-reranker-v2-m3`,
+  0.005, sits between two scores measured on the fixture (see
+  [retrieval](retrieval.md#known-costs-and-limits)): 0.0099 for the right
+  page of a one-word question, 0.0004 for the best passage of a question
+  the report cannot answer. The tuning set will set it.
+- **A question that quotes more words in the other script than it has of
+  its own is read as the other language**: "ما الذي ذكره تقرير Water
+  Resources Management Annual Statistics؟" is four Arabic words and five English,
+  and is refused in English.
+- **A retry costs a second model call** with the first reply in its
+  prompt; `final.usage` counts both.
+- **Layer two relies on the provider keeping `answerable` first** while
+  streaming. If it did not, a near-miss's sentences would be streamed
+  before the flag arrived; `final` would still replace them.
 - **A question is at most 2000 characters** after trimming; longer is a
   422 before any work.
 - **One answer may use at most 16,000 output tokens**, the model's
@@ -143,10 +214,13 @@ model is Claude, through `langchain-anthropic`.
   answered in Arabic, cited to the right page; a question the report
   cannot answer took 1.7 s and ended in `error`. One run of each. A
   question sent about 1,700 input tokens and got 150 to 180 back.
-- **An unanswerable question depends on the model returning no
-  sentences.** It did in that run. Nothing else stops an answer from
-  passages that are merely the best there are; see
-  [retrieval](retrieval.md#known-costs-and-limits).
+- **With the threshold in place** (`bge-reranker-v2-m3`, 0.005,
+  `claude-opus-5-5`, one run each, the fixture ingested): "What is the
+  capital of France?" and its Arabic form were refused without a model
+  call; the pipeline question for 2019, a year the report does not cover,
+  was refused by the model in English and in Arabic, with no text
+  streamed; "What about the dinar?" and the pipeline question for 2023,
+  in both languages, were answered and cited.
 - **A missing key reads as a connection error in the log.** The client
   refuses to send a request with an empty key and LangChain reports
   "Connection to api.anthropic.com failed". The app warns at startup
@@ -165,8 +239,16 @@ model is Claude, through `langchain-anthropic`.
   before anything is ingested, an Arabic question and answer, a question
   that hinges on one exact term (only full-text search finds its page;
   see [retrieval](retrieval.md)), a search that fails in the database
-  (a safe `error`, and the question is not in the log), and the
-  question's limits.
+  (a safe `error`, and the question is not in the log), the question's
+  limits, and a sentence on an invented handle that is retried and then
+  answered.
+- `test_refusals.py`, over HTTP: the three refusal paths. Layer one in
+  English and Arabic with a re-ranker whose scores the test fixes, and a
+  score exactly at the threshold, which is answered; `answerable` false;
+  an answer still uncited after its retry, and a retry the model calls
+  unanswerable.
+- `test_question_language.py`, unit tests of the language a refusal is
+  worded in.
 - `test_models.py`, with an app of its own: the app downloads neither an
   embedding model nor a re-ranker that is not on disk (the tests refuse
   every outgoing connection and count the attempts), a debug app starts

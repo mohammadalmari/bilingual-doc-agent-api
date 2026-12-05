@@ -38,6 +38,7 @@ def settings_overrides() -> dict[str, Any]:
     return {
         "embedding_model": EMBEDDING_MODEL,
         "reranker_model": RERANKER_MODEL,
+        "reranker_thresholds": {RERANKER_MODEL: 0.5},
         "chat_model": CHAT_MODEL,
     }
 

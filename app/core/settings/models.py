@@ -8,6 +8,7 @@ one interface (``app.answering.chat_model``) and is picked by provider and
 name, so switching between the hosted and a local model is configuration.
 """
 
+import math
 from typing import Literal
 
 from pydantic import Field, SecretStr, ValidationInfo, field_validator
@@ -30,6 +31,39 @@ class ModelsSettings(EnvironmentSettings):
     # A Hugging Face id of a cross-encoder. Nothing is stored under it, so a
     # change needs only the new model's weights on disk.
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
+
+    # The score a passage must reach for a question to be answered at all,
+    # by re-ranker model: each model scores on its own scale. With no
+    # passage at or above it the question is refused without calling the
+    # chat model. Read from JSON, and replaces the whole map when set.
+    #
+    # Not tuned yet: 0.005 sits between what ticket 04 measured on the
+    # fixture for a bare-term question on its right page (0.0099) and the
+    # best passage for a question the report cannot answer (0.0004).
+    reranker_thresholds: dict[str, float] = Field(
+        default_factory=lambda: {"BAAI/bge-reranker-v2-m3": 0.005}, validate_default=True
+    )
+
+    @field_validator("reranker_thresholds")
+    @classmethod
+    def _require_threshold_for_reranker(
+        cls, value: dict[str, float], info: ValidationInfo
+    ) -> dict[str, float]:
+        # A process that cannot tell an answerable question from one that is
+        # not must not start, in debug as much as in production: a missing
+        # threshold would otherwise be a guess at every question.
+        model = info.data.get("reranker_model")
+        if model is not None and model not in value:
+            raise ValueError(f"FASTAPI_RERANKER_THRESHOLDS has no threshold for {model}")
+        for name, threshold in value.items():
+            if not math.isfinite(threshold):
+                raise ValueError(f"The re-ranker threshold for {name} must be a finite number")
+        return value
+
+    @property
+    def reranker_threshold(self) -> float:
+        """The threshold of the re-ranker in use."""
+        return self.reranker_thresholds[self.reranker_model]
 
     chat_model_provider: ChatModelProvider = "anthropic"
 

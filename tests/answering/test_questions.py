@@ -91,6 +91,7 @@ async def test_the_final_event_has_every_sentence_with_its_handles_and_each_cita
         [citation["handle"]] for citation in citations
     ]
     assert final["citations"] == citations
+    assert final["refusal"] is False
     assert final["usage"] == {"input_tokens": 120, "output_tokens": 30}
 
 
@@ -168,10 +169,7 @@ async def test_a_handle_the_model_invented_is_stripped_and_cites_nothing(
     client: AsyncClient, english_report: str, chat_model: ScriptedChatModel
 ) -> None:
     """The attack ADR 2 exists for: a handle that looks right but was never shown."""
-    chat_model.script = [
-        Say(PIPELINE.text, citing=PIPELINE.citing, handles=("P99",)),
-        Say("The authority also built a dam.", handles=("P99",)),
-    ]
+    chat_model.script = [Say(PIPELINE.text, citing=PIPELINE.citing, handles=("P99",))]
 
     events = await ask(client, "How much pipeline was replaced?")
 
@@ -179,23 +177,31 @@ async def test_a_handle_the_model_invented_is_stripped_and_cites_nothing(
     [final] = named(events, "final")
     assert citation["handle"] != "P99"
     assert citation["locator"]["page"] == 3
-    # The first sentence keeps its real handle. The second rested on nothing
-    # that was shown, so the final answer leaves it out.
+    # The sentence keeps its real handle, so it is cited and needs no retry.
     assert final["sentences"] == [{"text": PIPELINE.text, "handles": [citation["handle"]]}]
-    assert final["answer"] == PIPELINE.text
     assert final["citations"] == [citation]
+    assert len(chat_model.prompts) == 1
 
 
-async def test_an_answer_resting_only_on_invented_handles_is_an_error_not_an_answer(
+async def test_a_sentence_resting_only_on_an_invented_handle_is_retried_and_the_retry_answers(
     client: AsyncClient, english_report: str, chat_model: ScriptedChatModel
 ) -> None:
-    chat_model.script = [Say("The authority built a dam.", handles=("P99", "page 3"))]
+    dam = Say("The authority also built a dam.", handles=("P99",))
+    chat_model.script = [PIPELINE, dam]
+    chat_model.retry_script = [PIPELINE]
 
-    events = await ask(client, "Did the authority build a dam?")
+    events = await ask(client, "How much pipeline was replaced?")
 
-    assert named(events, "citation") == []
-    assert named(events, "final") == []
-    assert events[-1] == ("error", {"message": "No answer could be supported by the documents."})
+    [final] = named(events, "final")
+    assert len(chat_model.prompts) == 2
+    assert final["refusal"] is False
+    assert final["answer"] == PIPELINE.text
+    assert [citation["locator"]["page"] for citation in final["citations"]] == [3]
+    # Only the first reply was streamed; `final` replaces it.
+    streamed = "".join(token["text"] for token in named(events, "token"))
+    assert streamed == f"{PIPELINE.text} {dam.text}"
+    # What both calls counted.
+    assert final["usage"] == {"input_tokens": 240, "output_tokens": 60}
 
 
 # --- POST /questions: text that tries to pass for the prompt's own ---
@@ -293,12 +299,22 @@ async def test_a_failing_search_ends_in_a_safe_error_and_the_question_is_not_log
     [
         # Cut off by the output limit after one whole sentence: what is there
         # parses, but the model had not finished.
-        ('{"sentences": [{"text": "Pipeline was replaced.", "handles": ["P1"]}', "length"),
+        (
+            '{"answerable": true, "sentences": '
+            '[{"text": "Pipeline was replaced.", "handles": ["P1"]}',
+            "length",
+        ),
         # A whole, well-formed answer that the model says it ended by
         # declining: only the reason it gives makes this an error.
-        ('{"sentences": [{"text": "Pipeline was replaced.", "handles": ["P1"]}]}', "refusal"),
+        (
+            '{"answerable": true, "sentences": '
+            '[{"text": "Pipeline was replaced.", "handles": ["P1"]}]}',
+            "refusal",
+        ),
         ("", "stop"),  # nothing at all
-        ('{"sentences": [{"text": "No handles at all."}]}', "stop"),  # not the schema's shape
+        # Not the schema's shape: a sentence with no handles field, or no flag.
+        ('{"answerable": true, "sentences": [{"text": "No handles at all."}]}', "stop"),
+        ('{"sentences": [{"text": "Pipeline was replaced.", "handles": ["P1"]}]}', "stop"),
         ("I would rather answer in prose.", "stop"),  # not JSON
     ],
 )
@@ -319,14 +335,15 @@ async def test_a_reply_that_is_not_a_whole_cited_answer_is_an_error(
     assert events[-1][0] == "error"
 
 
-async def test_a_question_asked_before_anything_is_ingested_is_an_error_without_the_model(
+async def test_a_question_asked_before_anything_is_ingested_is_refused_without_the_model(
     client: AsyncClient, chat_model: ScriptedChatModel
 ) -> None:
     chat_model.script = [PIPELINE]
 
     events = await ask(client, "How much pipeline was replaced?")
 
-    assert [name for name, _ in events] == ["status", "error"]
+    assert [name for name, _ in events] == ["status", "final"]
+    assert named(events, "final")[0]["refusal"] is True
     assert chat_model.prompts == []
 
 

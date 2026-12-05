@@ -8,15 +8,20 @@ last one `final`. An `error` ends the stream instead, at any point.
 
 The model's output is untrusted. A handle is honoured only if it was shown
 for this question, whatever else the model writes (ADR 2).
+
+A question the documents do not answer ends in a `final` that is a refusal,
+from one of three places: no passage reaches the re-ranker threshold (the
+model is not called), the model says the passages do not answer it, or a
+sentence is still without a shown handle after one retry.
 """
 
 import logging
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any, override
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from pydantic import BaseModel
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -34,7 +39,8 @@ from app.answering.events import (
     TokenEvent,
     Usage,
 )
-from app.answering.prompt import ANSWER_SCHEMA, build_messages
+from app.answering.prompt import ANSWER_SCHEMA, build_messages, build_retry
+from app.answering.refusal import refusal
 from app.ingestion.embedder import Embedder
 from app.retrieval.reranker import Reranker
 from app.retrieval.service import Passage, retrieve
@@ -45,7 +51,6 @@ SNIPPET_CHARACTERS = 200
 
 # Shown to people, so they say nothing of what went wrong inside.
 FAILED = "Something went wrong while answering. Please try again."
-NO_SUPPORTED_ANSWER = "No answer could be supported by the documents."
 
 
 class _ModelSentence(BaseModel):
@@ -56,7 +61,12 @@ class _ModelSentence(BaseModel):
 class _ModelAnswer(BaseModel):
     """The model's finished output, as ANSWER_SCHEMA describes it."""
 
+    answerable: bool
     sentences: list[_ModelSentence]
+
+
+class _StoppedShortError(Exception):
+    """The model's reply ended before the answer did."""
 
 
 def make_handles(passages: list[Passage]) -> dict[str, Passage]:
@@ -100,12 +110,36 @@ class _AnswerInProgress:
         # Sentences finished so far, and how much of the open one was sent.
         self._finished = 0
         self._sent = 0
+        # Whether a sentence with text was left with no shown handle.
+        self._uncited = False
         self.sentences: list[Sentence] = []
         self.citations: dict[str, Citation] = {}
+        # Set once the output has ended.
+        self.output: _ModelAnswer | None = None
+        self.usage: Usage | None = None
+
+    @property
+    def answerable(self) -> bool:
+        return self.output is not None and self.output.answerable
+
+    @property
+    def supported(self) -> bool:
+        """
+        Whether there is an answer a reader can check: at least one sentence,
+        and none resting on nothing shown. A reply that says the passages do
+        not answer has no sentences, so it is never supported.
+        """
+        return bool(self.sentences) and not self._uncited
 
     def grow(self, partial: object) -> Iterator[AnswerEvent]:
         """Events for what `partial` adds. The last sentence stays open."""
-        sentences = partial.get("sentences") if isinstance(partial, dict) else None
+        if not isinstance(partial, dict):
+            return
+        # The model has said the passages do not answer the question: what
+        # it writes after that is not streamed as if they did.
+        if partial.get("answerable") is False:
+            return
+        sentences = partial.get("sentences")
         if not isinstance(sentences, list):
             return
         for position in range(self._finished, len(sentences)):
@@ -119,6 +153,9 @@ class _AnswerInProgress:
 
     def end(self, complete: _ModelAnswer) -> Iterator[AnswerEvent]:
         """Events for the output's end: whatever `grow` left open."""
+        self.output = complete
+        if not complete.answerable:
+            return
         for sentence in complete.sentences[self._finished :]:
             yield from self._send(sentence.text)
             yield from self._finish(sentence.text, sentence.handles)
@@ -145,8 +182,9 @@ class _AnswerInProgress:
             if isinstance(handle, str) and handle in self._passages and handle not in shown:
                 shown.append(handle)
         if not shown:
-            # Nothing the sentence rests on was shown, so it is not part of
-            # the answer. Its text has been streamed; `final` leaves it out.
+            # Nothing the sentence rests on was shown. Its text has been
+            # streamed; the answer is retried, or refused (ADR 2).
+            self._uncited = True
             return
         self.sentences.append(Sentence(text=text.strip(), handles=shown))
         for handle in shown:
@@ -194,6 +232,43 @@ class _Reply(BaseCallbackHandler):
         return Usage(input_tokens=counted["input_tokens"], output_tokens=counted["output_tokens"])
 
 
+async def _ask_model(
+    chat_model: BaseChatModel, messages: list[BaseMessage], answer: _AnswerInProgress
+) -> AsyncIterator[AnswerEvent]:
+    """
+    One call of the model, its reply turned into events as it arrives.
+
+    Raises `_StoppedShortError` for a reply that ended early, and a validation
+    error for one that is not the schema's shape.
+    """
+    reply = _Reply()
+    # The provider's structured output where it has one: the reply is the
+    # JSON object itself, streamed as it is written.
+    structured = chat_model.with_structured_output(ANSWER_SCHEMA, method="json_schema")
+    latest: object = None
+    async for latest in structured.astream(messages, config={"callbacks": [reply]}):
+        for event in answer.grow(latest):
+            yield event
+    # A reply that was cut off still parses, as far as it got. It is not an
+    # answer: the part that is missing may be a sentence's handles.
+    if (reason := reply.stopped_short()) is not None:
+        raise _StoppedShortError(reason)
+    for event in answer.end(_ModelAnswer.model_validate(latest)):
+        yield event
+    answer.usage = reply.usage()
+
+
+def _total(usages: Sequence[Usage | None]) -> Usage | None:
+    """What every call counted, or None if one of them did not count."""
+    if any(usage is None for usage in usages):
+        return None
+    counted = [usage for usage in usages if usage is not None]
+    return Usage(
+        input_tokens=sum(usage.input_tokens for usage in counted),
+        output_tokens=sum(usage.output_tokens for usage in counted),
+    )
+
+
 async def answer_question(
     question: str,
     *,
@@ -201,9 +276,13 @@ async def answer_question(
     embedder: Embedder,
     reranker: Reranker,
     chat_model: BaseChatModel,
+    threshold: float,
 ) -> AsyncIterator[AnswerEvent]:
     """
     Answer one question from the corpus, as events of the stream contract.
+
+    `threshold` is the re-ranker score at least one passage must reach for
+    the model to be asked at all.
 
     Never raises for a failure of the database, the embedder, the re-ranker
     or the model: the failure is logged and the stream ends with an `error`
@@ -214,41 +293,42 @@ async def answer_question(
         passages = make_handles(await retrieve(session, embedder, reranker, question))
         # `retrieve` has ended its transaction, so the connection is back
         # in the pool and does not wait out the model.
-        if not passages:
-            yield ErrorEvent(message=NO_SUPPORTED_ANSWER)
+        if not any(passage.score >= threshold for passage in passages.values()):
+            # Refusal layer one: nothing found is close enough to the
+            # question to answer it from, so the model is not asked.
+            yield refusal(question)
             return
 
         yield StatusEvent(step="answering")
+        messages = build_messages(question, passages)
         answer = _AnswerInProgress(passages)
-        reply = _Reply()
-        # The provider's structured output where it has one: the reply is
-        # the JSON object itself, streamed as it is written.
-        structured = chat_model.with_structured_output(ANSWER_SCHEMA, method="json_schema")
-        latest: object = None
-        async for latest in structured.astream(
-            build_messages(question, passages), config={"callbacks": [reply]}
-        ):
-            for event in answer.grow(latest):
-                yield event
-        # A reply that was cut off still parses, as far as it got. It is not
-        # an answer: the part that is missing may be a sentence's handles.
-        if (reason := reply.stopped_short()) is not None:
-            logger.error("The chat model stopped before finishing its answer: %s", reason)
-            yield ErrorEvent(message=FAILED)
-            return
-        # Raises for output that is not the schema's shape.
-        for event in answer.end(_ModelAnswer.model_validate(latest)):
+        async for event in _ask_model(chat_model, messages, answer):
             yield event
+        usages = [answer.usage]
 
-        if not answer.sentences:
-            yield ErrorEvent(message=NO_SUPPORTED_ANSWER)
+        if answer.answerable and not answer.supported and answer.output is not None:
+            # One retry (ADR 2). Not streamed: its text would be added to
+            # the first reply's in the client, and `final` replaces both.
+            previous = answer.output.model_dump_json()
+            answer = _AnswerInProgress(passages)
+            async for _ in _ask_model(chat_model, build_retry(messages, previous), answer):
+                pass
+            usages.append(answer.usage)
+
+        if not answer.supported:
+            # Refusal layer two, or a sentence still without a citation.
+            yield refusal(question, _total(usages))
             return
         yield FinalEvent(
+            refusal=False,
             answer=" ".join(sentence.text for sentence in answer.sentences),
             sentences=answer.sentences,
             citations=list(answer.citations.values()),
-            usage=reply.usage(),
+            usage=_total(usages),
         )
+    except _StoppedShortError as stopped:
+        logger.error("The chat model stopped before finishing its answer: %s", stopped)
+        yield ErrorEvent(message=FAILED)
     except Exception:
         # Whatever failed, the caller is mid-stream: it gets an event it can
         # show, and the reason goes to the log.
