@@ -39,6 +39,12 @@ Waiting for a connection gives up after 5 seconds
 (`CONNECT_TIMEOUT_SECONDS`). A pooled connection is checked before use, so
 one the server closed is replaced instead of failing a request.
 
+A database error is logged with its statement and without the values
+bound to it (`hide_parameters`). A question is bound to the full-text
+search, and SQLAlchemy prints a failing statement's parameters unless
+told not to: what people ask would collect in the error log. The cost is
+a harder time reproducing a failed query from the log alone.
+
 ### A session per request
 
 A route declares a `SessionDep` parameter and gets a session that is closed
@@ -67,8 +73,9 @@ uv run alembic revision --autogenerate -m "add ..."   # draft one from changed m
 
 The tables are created by Alembic, not by the app at startup. The
 alternative, `SQLModel.metadata.create_all`, makes missing tables and
-never changes an existing one, and the tables here will change: a
-full-text column, a language per chunk, tables for spreadsheets.
+never changes an existing one, and the tables here change: a full-text
+column was the first, a language per chunk and tables for spreadsheets
+come next.
 
 - **The connection string is the app's.** `migrations/env.py` reads
   `DATABASE_URL` through the settings; `alembic.ini` holds none. It
@@ -83,7 +90,10 @@ full-text column, a language per chunk, tables for spreadsheets.
   An index that only a migration knows is one `--autogenerate` offers to
   drop: the first version of `0001` had the vector index that way.
 - **Read a generated migration before keeping it.** Autogenerate compares
-  an index by its name and columns, not by its method or its `WHERE`.
+  an index by its name and columns, not by its method or its `WHERE`, and
+  does not compare the expression of a generated column: `0002` and the
+  `chunk` model each spell `to_tsvector('english', text)`, and nothing
+  fails when they differ.
 - **Files are numbered**, `0001_corpus_tables.py`, so a listing shows the
   order.
 - **The app does not check the schema at startup.** Against a database

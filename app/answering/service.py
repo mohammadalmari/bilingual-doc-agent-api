@@ -36,6 +36,7 @@ from app.answering.events import (
 )
 from app.answering.prompt import ANSWER_SCHEMA, build_messages
 from app.ingestion.embedder import Embedder
+from app.retrieval.reranker import Reranker
 from app.retrieval.service import Passage, retrieve
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ class _ModelAnswer(BaseModel):
 
 
 def make_handles(passages: list[Passage]) -> dict[str, Passage]:
-    """Label the passages P1, P2, ... for one question, nearest first."""
+    """Label the passages P1, P2, ... for one question, best first."""
     return {f"P{position}": passage for position, passage in enumerate(passages, start=1)}
 
 
@@ -194,20 +195,25 @@ class _Reply(BaseCallbackHandler):
 
 
 async def answer_question(
-    question: str, *, session: AsyncSession, embedder: Embedder, chat_model: BaseChatModel
+    question: str,
+    *,
+    session: AsyncSession,
+    embedder: Embedder,
+    reranker: Reranker,
+    chat_model: BaseChatModel,
 ) -> AsyncIterator[AnswerEvent]:
     """
     Answer one question from the corpus, as events of the stream contract.
 
-    Never raises for a failure of the database, the embedder or the model:
-    the failure is logged and the stream ends with an `error` event.
+    Never raises for a failure of the database, the embedder, the re-ranker
+    or the model: the failure is logged and the stream ends with an `error`
+    event.
     """
     try:
         yield StatusEvent(step="searching")
-        passages = make_handles(await retrieve(session, embedder, question))
-        # The read is done. End its transaction so that the connection goes
-        # back to the pool instead of waiting out the model.
-        await session.rollback()
+        passages = make_handles(await retrieve(session, embedder, reranker, question))
+        # `retrieve` has ended its transaction, so the connection is back
+        # in the pool and does not wait out the model.
         if not passages:
             yield ErrorEvent(message=NO_SUPPORTED_ANSWER)
             return

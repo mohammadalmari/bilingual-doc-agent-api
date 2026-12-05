@@ -45,7 +45,9 @@ exactly one `final` or one `error`.
 - **`final.citations` holds each handle once**, while a `citation` event
   is sent each time a sentence uses a handle.
 - **An `error` message is safe to show.** It never carries the reason;
-  that goes to the log.
+  that goes to the log, and the log does not carry the question: a
+  database error is logged without its parameters
+  ([database](../concepts/database.md#one-engine-opened-at-startup)).
 
 ## Settings
 
@@ -111,9 +113,9 @@ model is Claude, through `langchain-anthropic`.
   questions can be worked on without a key, and a question ends in
   `error`.
 - **The session's transaction is ended before the model is called.**
-  Retrieval is the only database work. Holding its connection through a
-  model call of many seconds would empty the pool under a few concurrent
-  questions.
+  Retrieval is the only database work, and `retrieve` ends its own
+  transaction. Holding its connection through a model call of many
+  seconds would empty the pool under a few concurrent questions.
 - **No sampling settings are sent.** The current Claude models reject
   `temperature`.
 
@@ -131,7 +133,10 @@ model is Claude, through `langchain-anthropic`.
   1.8 has no setting for it.
 - **Anyone who can reach the route can ask**, and each question costs a
   model call. There is no login and no rate limit yet.
-- **An answer takes a few seconds, and the first one longer.** Against
+- **An answer takes a few seconds, and the first one longer.** With the
+  re-ranker in place, a question about the fixture took 6.3 s and an
+  Arabic one 3.7 s, once both retrieval models were loaded (one run of
+  each, `claude-opus-5-5`). Before the re-ranker, against
   BGE-M3 and `claude-opus-5-5`, on the six chunks of the fixture: the
   first question took 15.6 s, most of it loading the embedding model;
   an Arabic question about the English report then took 3.0 s and was
@@ -140,7 +145,7 @@ model is Claude, through `langchain-anthropic`.
   question sent about 1,700 input tokens and got 150 to 180 back.
 - **An unanswerable question depends on the model returning no
   sentences.** It did in that run. Nothing else stops an answer from
-  passages that are merely the nearest; see
+  passages that are merely the best there are; see
   [retrieval](retrieval.md#known-costs-and-limits).
 - **A missing key reads as a connection error in the log.** The client
   refuses to send a request with an empty key and LangChain reports
@@ -157,12 +162,15 @@ model is Claude, through `langchain-anthropic`.
   invented handle (the attack ADR 2 is for), a document and a question
   that try to write a passage tag of their own, a failing model, a reply
   that is cut off, refused, the wrong shape or not JSON, a question
-  before anything is ingested, an Arabic question and answer, and the
+  before anything is ingested, an Arabic question and answer, a question
+  that hinges on one exact term (only full-text search finds its page;
+  see [retrieval](retrieval.md)), a search that fails in the database
+  (a safe `error`, and the question is not in the log), and the
   question's limits.
-- `test_models.py`, with an app of its own: the app does not download an
-  embedding model that is not on disk (the test refuses every outgoing
-  connection and counts the attempts), a debug app starts with no key,
-  and the chat model is the one the settings name.
+- `test_models.py`, with an app of its own: the app downloads neither an
+  embedding model nor a re-ranker that is not on disk (the tests refuse
+  every outgoing connection and count the attempts), a debug app starts
+  with no key, and the chat model is the one the settings name.
 - `test_snippet.py`, unit tests of the citation's snippet.
 
 The scripted model cites "the passage containing this phrase", which it

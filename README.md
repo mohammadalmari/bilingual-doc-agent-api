@@ -50,7 +50,15 @@ uv run python -m app.ingestion embed
 ```
 
 The first `embed` downloads the embedding model, BGE-M3, about 2.3 GB,
-into the Hugging Face cache. The app itself never downloads it. Then ask:
+into the Hugging Face cache. The re-ranker, `bge-reranker-v2-m3`, is about
+the same size and is fetched once by hand:
+
+```bash
+uv run hf download BAAI/bge-reranker-v2-m3
+```
+
+The app itself never downloads either: with both on disk, finding the
+passages for a question needs no internet connection. Then ask:
 
 ```bash
 curl -N http://127.0.0.1:8000/questions -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'

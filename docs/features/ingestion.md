@@ -84,6 +84,7 @@ change together with `models.py`.
 | `start_offset`, `end_offset` | Character offsets: `text` is `page.text[start_offset:end_offset]` |
 | `text` | |
 | `heading` | The nearest heading at or before the chunk, possibly from an earlier page |
+| `search_vector` | The text as full-text search sees it: `to_tsvector('english', text)`. Postgres computes and stores it; nothing writes it |
 
 `embedding`
 
@@ -98,6 +99,8 @@ Indexes:
   the lookup of a document's pages in order.
 - `chunk (page_id)`: the chunks of a page, for replacing them and for the
   cascade.
+- `chunk (search_vector)` with GIN: the full-text search of
+  [retrieval](retrieval.md).
 - `embedding (vector)` with HNSW and cosine distance, **only for rows
   where `model = 'BAAI/bge-m3'`**: the nearest-neighbour search of
   retrieval. One index per model, because vectors of two models must not
@@ -105,7 +108,7 @@ Indexes:
 
 Columns the spec's data model has that are not here yet, each left to the
 ticket that first uses it: the normalised text and the extraction grade of
-a page, the language of a chunk, the full-text search vector, and sheets.
+a page, the language of a chunk, and sheets.
 
 ## Rules that are easy to break
 
@@ -136,6 +139,11 @@ a page, the language of a chunk, the full-text search vector, and sheets.
   `embed`, so that an interrupted `embed` keeps what it finished.
 - **Change `models.py` and the migrations together**, indexes included.
   `tests/core/test_migrations.py` fails when they differ.
+- **A chunk's search vector is never set from Python.** It is a generated
+  column: Postgres makes it from `text` on every insert and update. The
+  configuration it is made under, `SEARCH_CONFIGURATION`, is also the one
+  retrieval parses a question under; changing it is a migration that
+  rebuilds the column.
 
 ## Key decisions
 
@@ -181,6 +189,10 @@ a page, the language of a chunk, the full-text search vector, and sheets.
   the 512 the smaller embedding model reads, before the titles and
   heading are added. Lower the figure, or count tokens, before ingesting
   Arabic.
+- **Every chunk's search vector is made under the English
+  configuration**, an Arabic chunk's too: chunks do not carry their
+  language yet. Arabic words are stored as written, with no stemming and
+  no stop words removed.
 - **Only the BGE-M3 embeddings have an index.** A search under any other
   model reads every embedding of that model. A second model needs its own
   partial index, in a migration.
@@ -204,9 +216,10 @@ a page, the language of a chunk, the full-text search vector, and sheets.
 wrote the file and says what is on which page):
 
 - `test_stages.py` calls the three stages as the command does, against
-  the real database: what each stores, what running each again changes
-  and does not, working on one of two documents, a file that is not a
-  PDF, an embedding model of the wrong size.
+  the real database: what each stores (a chunk's search vector
+  included), what running each again changes and does not, working on
+  one of two documents, a file that is not a PDF, an embedding model of
+  the wrong size.
 - `test_split.py`, unit tests of the cutting and the headings, in Arabic
   and English. They assert what holds wherever a cut falls (nothing but
   whitespace is lost, no chunk is over the limit, a cut is at the best

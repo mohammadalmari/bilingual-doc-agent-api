@@ -7,7 +7,7 @@ what it holds is covered by the [concepts](../concepts/index.md).
 | Page | What it covers |
 | ---- | -------------- |
 | [Ingestion](ingestion.md) | The corpus tables, the three stages (extract, chunk, embed) and the command that runs them, the embedding model |
-| [Retrieval](retrieval.md) | The retrieval function: from a question to the passages nearest to it |
+| [Retrieval](retrieval.md) | The retrieval function: vector and full-text search, their fusion, the re-ranker, the filters |
 | [Answering](answering.md) | `POST /questions`, the stream contract, the chat model interface, turning passage handles into citations |
 
 A question passes through all three: ingestion filled the tables, retrieval

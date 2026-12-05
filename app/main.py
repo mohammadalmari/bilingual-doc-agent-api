@@ -13,6 +13,7 @@ from app.core.security.middleware import OPENAPI_URL
 from app.core.settings import Settings, get_settings
 from app.core.settings.security import MAX_BODY_SIZE
 from app.ingestion.embedder import SentenceTransformerEmbedder
+from app.retrieval.reranker import CrossEncoderReranker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,11 +37,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await check_connection(engine)
             app.state.engine = engine
             app.state.sessions = create_session_factory(engine)
-            # Neither of these loads or calls a model yet: the embedder
-            # reads its weights on first use, the chat model is a client.
+            # None of these loads or calls a model yet: the embedder and
+            # the re-ranker read their weights on first use, the chat model
+            # is a client.
             app.state.embedder = SentenceTransformerEmbedder(
                 settings.embedding_model, download=False
             )
+            app.state.reranker = CrossEncoderReranker(settings.reranker_model)
             app.state.chat_model = build_chat_model(settings)
             yield
         finally:
