@@ -163,10 +163,11 @@ uv run hf download BAAI/bge-reranker-v2-m3
 
 ## Known costs and limits
 
-- **No floor on the score.** The best eight passages come back however
-  low the re-ranker scored them, so an unrelated question still gets
-  passages. Deciding that nothing is good enough belongs to the refusal
-  ticket, which has the score to decide by.
+- **No floor on the score here.** The best eight passages come back
+  however low the re-ranker scored them. Deciding that nothing is good
+  enough is answering's: a question whose best passage is under the
+  threshold is refused there (see
+  [answering](answering.md#refusal)).
 - **In an Arabic question every word is a term**, "في" and "من"
   included: the English configuration removes English stop words only.
   A chunk that has several of them counts as having several of the

@@ -89,8 +89,10 @@ the same database; `tests/core/test_production.py` does.
   to write and, for each, a phrase from the document; the model cites the
   passage it was shown that contains the phrase. It streams its reply a
   few characters at a time, as JSON, the way a provider's structured
-  output arrives. A test that reaches the chat model without scripting it
-  fails with a message that says so.
+  output arrives. `answerable` sets the flag it returns, and
+  `retry_script` and `retry_answerable` what it says when asked a second
+  time. A test that reaches the chat model without scripting it fails
+  with a message that says so.
 
 ### The fixture PDF
 

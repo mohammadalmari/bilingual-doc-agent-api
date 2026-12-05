@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from app.retrieval.service import Passage
 
@@ -27,8 +27,11 @@ the handles must be ones you were given.
 
 Answer in the language of the question, whatever language the passages are in.
 
-State only what the passages say. If they do not contain the answer, return no \
-sentences.
+State only what the passages say. First decide whether the passages contain the \
+answer to the question as asked, for the year, entity and figure it names; \
+passages on the same topic that miss what was asked do not. If they contain \
+it, set answerable to true. If they do not, set answerable to false and return \
+no sentences.
 
 Keep handles, document names and page numbers out of the sentence text: the \
 handles you list are turned into citations for the reader.
@@ -44,6 +47,11 @@ ANSWER_SCHEMA: dict[str, Any] = {
     "description": "An answer as sentences, each with the passages that support it.",
     "type": "object",
     "properties": {
+        # First, so that the model decides before it writes a sentence.
+        "answerable": {
+            "type": "boolean",
+            "description": "Whether the passages contain the answer to the question.",
+        },
         "sentences": {
             "type": "array",
             "items": {
@@ -61,7 +69,7 @@ ANSWER_SCHEMA: dict[str, Any] = {
             },
         },
     },
-    "required": ["sentences"],
+    "required": ["answerable", "sentences"],
     "additionalProperties": False,
 }
 
@@ -90,3 +98,21 @@ def build_messages(question: str, passages: Mapping[str, Passage]) -> list[BaseM
         SystemMessage(SYSTEM_PROMPT),
         HumanMessage(f"<passages>\n{shown}\n</passages>\n\nQuestion: {_as_text(question)}"),
     ]
+
+
+RETRY_PROMPT = """\
+That answer cannot be shown: it has no sentences, or a sentence without the \
+handle of a passage you were given. Answer again. Every sentence needs at least one \
+handle from the passages above: cite each sentence, leave out what no passage \
+supports, or set answerable to false if the passages do not contain the answer.\
+"""
+
+
+def build_retry(messages: list[BaseMessage], previous: str) -> list[BaseMessage]:
+    """
+    The conversation for the one retry: the first, the model's own reply to
+    it, and why that reply cannot stand.
+    """
+    # The reply is the model's, but it may quote a passage, so it gets the
+    # same treatment as one.
+    return [*messages, AIMessage(_as_text(previous)), HumanMessage(RETRY_PROMPT)]

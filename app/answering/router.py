@@ -10,6 +10,7 @@ from pydantic import BaseModel, StringConstraints
 from app.answering.chat_model import ChatModelDep
 from app.answering.service import answer_question
 from app.core.database import SessionDep
+from app.core.settings import SettingsDep
 from app.ingestion.embedder import EmbedderDep
 from app.retrieval.reranker import RerankerDep
 
@@ -34,6 +35,7 @@ async def ask(
     embedder: EmbedderDep,
     reranker: RerankerDep,
     chat_model: ChatModelDep,
+    settings: SettingsDep,
 ) -> AsyncIterable[ServerSentEvent]:
     """
     Ask a question about the documents, in Arabic or English.
@@ -48,6 +50,9 @@ async def ask(
     - `final`: the complete answer as text and as sentences with their
       handles, every citation once, and token usage. It replaces the
       streamed text: a sentence whose citations did not hold is left out.
+      `refusal` is true when the documents do not contain the answer:
+      `answer` then says so in the language of the question, with no
+      sentences and no citations.
     - `error`: the question could not be answered; the message is safe to
       show. Nothing follows it.
 
@@ -59,5 +64,6 @@ async def ask(
         embedder=embedder,
         reranker=reranker,
         chat_model=chat_model,
+        threshold=settings.reranker_threshold,
     ):
         yield ServerSentEvent(event=event.event, data=event)

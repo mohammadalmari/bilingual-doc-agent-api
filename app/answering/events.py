@@ -79,12 +79,17 @@ class CitationEvent(Citation):
 
 class FinalEvent(BaseModel):
     """
-    The complete answer. It replaces whatever text was streamed: a sentence
-    whose citations did not hold is in the stream but not here.
+    The complete answer, or a refusal. It replaces whatever text was
+    streamed: a sentence whose citations did not hold is in the stream but
+    not here, and a refusal replaces the streamed answer whole.
     """
 
     event: ClassVar[str] = "final"
 
+    # True when the documents do not contain the answer. `answer` then says
+    # so in the language of the question, and there are no sentences and no
+    # citations.
+    refusal: bool
     answer: str
     sentences: list[Sentence]
     # Each handle the answer uses, once.

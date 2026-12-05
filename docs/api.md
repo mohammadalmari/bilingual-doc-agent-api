@@ -24,4 +24,4 @@ Both are served in debug mode only.
 | Route | Needs | What it is for |
 | ----- | ----- | -------------- |
 | `GET /health` | Nothing | Readiness, for load balancers. 200 only when the app can also query the database, 503 otherwise |
-| `POST /questions` | Nothing | Ask a question in Arabic or English. Streams the answer as server-sent events with a citation for every sentence. The events and their order are on the [answering](features/answering.md#the-stream-contract) page |
+| `POST /questions` | Nothing | Ask a question in Arabic or English. Streams the answer as server-sent events with a citation for every sentence, or a refusal when the documents do not contain the answer. The events and their order are on the [answering](features/answering.md#the-stream-contract) page |

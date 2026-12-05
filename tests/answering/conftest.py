@@ -65,6 +65,13 @@ class ScriptedChatModel(BaseChatModel):
     """
 
     script: list[Say] = Field(default_factory=list)
+    # What the model says of the passages: false when they do not answer.
+    answerable: bool = True
+    # What the model writes when asked a second time, after an answer with
+    # an uncited sentence. None: the same script again.
+    retry_script: list[Say] | None = None
+    # The flag on that second reply. None: the same as the first.
+    retry_answerable: bool | None = None
     # Sent as it is, in place of the script, for replies no schema allows.
     raw_reply: str | None = None
     # Why the model says it stopped: "stop" for a normal end, "length" when
@@ -134,15 +141,25 @@ class ScriptedChatModel(BaseChatModel):
     def _reply(self, prompt: str) -> str:
         shown = shown_passages(prompt)
         assert shown, "The scripted model found no passages in its prompt"
+        # This call's prompt is already counted: one means the first call.
+        script = (
+            self.script
+            if len(self.prompts) == 1
+            else (self.retry_script if self.retry_script is not None else self.script)
+        )
         sentences = []
-        for say in self.script:
+        for say in script:
             cited = [
                 next(handle for handle, passage in shown if phrase in passage)
                 for phrase in say.citing
             ]
             sentences.append({"text": say.text, "handles": [*cited, *say.handles]})
         # Not ASCII-escaped: Arabic goes out as Arabic, as it does from a model.
-        return json.dumps({"sentences": sentences}, ensure_ascii=False)
+        answerable = self.answerable
+        if len(self.prompts) > 1 and self.retry_answerable is not None:
+            answerable = self.retry_answerable
+        reply = {"answerable": answerable, "sentences": sentences}
+        return json.dumps(reply, ensure_ascii=False)
 
 
 @pytest.fixture

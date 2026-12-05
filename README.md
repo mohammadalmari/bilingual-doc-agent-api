@@ -58,7 +58,9 @@ uv run hf download BAAI/bge-reranker-v2-m3
 ```
 
 The app itself never downloads either: with both on disk, finding the
-passages for a question needs no internet connection. Then ask:
+passages for a question needs no internet connection. A different
+re-ranker also needs its refusal threshold in
+`FASTAPI_RERANKER_THRESHOLDS`, or the app does not start. Then ask:
 
 ```bash
 curl -N http://127.0.0.1:8000/questions -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'
