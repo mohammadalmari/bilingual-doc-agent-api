@@ -15,9 +15,9 @@ Building an app costs time, so tests share one. A module that needs a
 different one (production mode, say) overrides the module-scoped
 ``settings_overrides`` fixture and gets its own.
 
-No test loads or calls a real model. The embedder is replaced by a
-deterministic one for every test; the chat model by one that fails until a
-test scripts it (``tests/answering/conftest.py``).
+No test loads or calls a real model. The embedder and the re-ranker are
+replaced by deterministic ones for every test; the chat model by one that
+fails until a test scripts it (``tests/answering/conftest.py``).
 
 Async tests opt in with ``pytestmark = pytest.mark.anyio`` at the top of the
 module.
@@ -25,9 +25,10 @@ module.
 
 import os
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from datetime import date
 from pathlib import Path
-from typing import Any, NoReturn, cast
+from typing import Any, NoReturn, Protocol, cast
 
 import pytest
 from alembic import command
@@ -60,8 +61,15 @@ from app.ingestion.chunk import chunk  # noqa: E402
 from app.ingestion.embed import embed  # noqa: E402
 from app.ingestion.embedder import get_embedder  # noqa: E402
 from app.ingestion.extract import extract  # noqa: E402
+from app.ingestion.models import Document, Page  # noqa: E402
 from app.main import create_app  # noqa: E402
-from tests.helpers import ENGLISH_REPORT, ENGLISH_REPORT_PDF, HashingEmbedder  # noqa: E402
+from app.retrieval.reranker import get_reranker  # noqa: E402
+from tests.helpers import (  # noqa: E402
+    ENGLISH_REPORT,
+    ENGLISH_REPORT_PDF,
+    HashingEmbedder,
+    OrderKeepingReranker,
+)
 
 # asgi-lifespan gives startup 5 seconds by default, which a busy database
 # server can exceed; a slow start should be slow, not an error.
@@ -218,8 +226,10 @@ def _use_settings(app: FastAPI, settings: Settings) -> None:
     # Routes read settings through SettingsDep, which would otherwise load
     # them from the environment and ignore what this app was built with.
     app.dependency_overrides[get_settings] = lambda: settings
-    # No test may load the real embedding model or call the real chat model.
+    # No test may load the real embedding model or re-ranker, or call the
+    # real chat model.
     app.dependency_overrides[get_embedder] = HashingEmbedder
+    app.dependency_overrides[get_reranker] = OrderKeepingReranker
     app.dependency_overrides[get_chat_model] = _unscripted_chat_model
 
 
@@ -310,6 +320,12 @@ def embedder() -> HashingEmbedder:
 
 
 @pytest.fixture
+def reranker() -> OrderKeepingReranker:
+    """The stand-in re-ranker, for a test that calls the retrieval function."""
+    return OrderKeepingReranker()
+
+
+@pytest.fixture
 async def english_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
     """
     The English fixture PDF, put through the three real stages. Only the
@@ -319,3 +335,38 @@ async def english_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
     await chunk(db)
     await embed(db, embedder)
     return ENGLISH_REPORT.id
+
+
+class MakeDocument(Protocol):
+    async def __call__(
+        self, id_: str, pages: Sequence[str], *, publication_date: date | None = None
+    ) -> str: ...
+
+
+@pytest.fixture
+def make_document(db: AsyncSession, embedder: HashingEmbedder) -> MakeDocument:
+    """
+    Puts a document in as rows, one page per text, then chunks and embeds
+    it with the real stages: for a test where the text is what matters, not
+    the file it came in. Gives the document's id.
+    """
+
+    async def make(id_: str, pages: Sequence[str], *, publication_date: date | None = None) -> str:
+        db.add(
+            Document(
+                id=id_,
+                title_en=f"Document {id_}",
+                kind="pdf",
+                checksum="0" * 64,
+                publication_date=publication_date,
+            )
+        )
+        await db.flush()
+        for number, text_ in enumerate(pages, start=1):
+            db.add(Page(document_id=id_, number=number, text=text_))
+        await db.commit()
+        await chunk(db, id_)
+        await embed(db, embedder, id_)
+        return id_
+
+    return make

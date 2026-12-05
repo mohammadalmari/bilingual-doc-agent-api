@@ -1,8 +1,9 @@
 """
 Which models the app is wired to: the ones its settings name. Over HTTP for
-the embedding model, with an app of its own whose settings name a model that
-exists nowhere; by looking at the client for the chat model, which is built
-but never called (calling it would be a request to the provider).
+the embedding model and the re-ranker, with an app of its own whose settings
+name models that exist nowhere; by looking at the client for the chat model,
+which is built but never called (calling it would be a request to the
+provider).
 """
 
 import socket
@@ -19,6 +20,7 @@ from app.answering.chat_model import get_chat_model
 from app.core.settings import Settings
 from app.ingestion.embedder import get_embedder
 from app.main import create_app
+from app.retrieval.reranker import get_reranker
 from tests.answering.conftest import ScriptedChatModel
 from tests.helpers import ask
 
@@ -27,26 +29,26 @@ pytestmark = pytest.mark.anyio
 # Not on Hugging Face and not on disk. The tests must not load a real model,
 # and one a developer has downloaded would be loaded.
 EMBEDDING_MODEL = "test/not-a-real-model"
+RERANKER_MODEL = "test/not-a-real-reranker"
 CHAT_MODEL = "claude-not-the-default"
 
 
 @pytest.fixture(scope="module")
 def settings_overrides() -> dict[str, Any]:
-    return {"embedding_model": EMBEDDING_MODEL, "chat_model": CHAT_MODEL}
+    return {
+        "embedding_model": EMBEDDING_MODEL,
+        "reranker_model": RERANKER_MODEL,
+        "chat_model": CHAT_MODEL,
+    }
 
 
-async def test_a_question_does_not_download_an_embedding_model_that_is_not_on_disk(
-    app: FastAPI,
-    client: AsyncClient,
-    chat_model: ScriptedChatModel,
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Fetching gigabytes inside a request, from the network, is never right."""
-    # Take the stand-in away: this test is about the app's own embedder.
-    del app.dependency_overrides[get_embedder]
-    # A patch, to see an attempt to go out and to stop it going anywhere.
-    # The database driver does not connect through Python's sockets.
+@pytest.fixture
+def no_network(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """
+    Refuses every connection made through Python's sockets, and gives the
+    addresses that were tried. A patch, to see an attempt to go out and to
+    stop it going anywhere. The database driver does not connect this way.
+    """
     attempts: list[object] = []
 
     def refuse(_socket: socket.socket, address: object) -> NoReturn:
@@ -54,13 +56,47 @@ async def test_a_question_does_not_download_an_embedding_model_that_is_not_on_di
         raise OSError("The tests have no network")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
+    return attempts
+
+
+async def test_a_question_does_not_download_an_embedding_model_that_is_not_on_disk(
+    app: FastAPI,
+    client: AsyncClient,
+    chat_model: ScriptedChatModel,
+    caplog: pytest.LogCaptureFixture,
+    no_network: list[object],
+) -> None:
+    """Fetching gigabytes inside a request, from the network, is never right."""
+    # Take the stand-in away: this test is about the app's own embedder.
+    del app.dependency_overrides[get_embedder]
 
     events = await ask(client, "How much pipeline was replaced?")
 
-    assert attempts == []
+    assert no_network == []
     assert [name for name, _ in events] == ["status", "error"]
     assert EMBEDDING_MODEL not in str(events)
     assert EMBEDDING_MODEL in caplog.text
+    assert chat_model.prompts == []
+
+
+async def test_a_question_does_not_download_a_re_ranker_that_is_not_on_disk(
+    app: FastAPI,
+    client: AsyncClient,
+    english_report: str,
+    chat_model: ScriptedChatModel,
+    caplog: pytest.LogCaptureFixture,
+    no_network: list[object],
+) -> None:
+    # Take the stand-in away: this test is about the app's own re-ranker.
+    # The report is ingested so that there is something to re-rank.
+    del app.dependency_overrides[get_reranker]
+
+    events = await ask(client, "How much pipeline was replaced?")
+
+    assert no_network == []
+    assert [name for name, _ in events] == ["status", "error"]
+    assert RERANKER_MODEL not in str(events)
+    assert RERANKER_MODEL in caplog.text
     assert chat_model.prompts == []
 
 

@@ -38,6 +38,10 @@ def create_engine(settings: Settings) -> AsyncEngine:
         # an idle timeout) is replaced instead of failing a request.
         pool_pre_ping=True,
         connect_args={"connect_timeout": CONNECT_TIMEOUT_SECONDS},
+        # An error from the database is logged with its statement but
+        # without the values bound to it. A question is one of those values,
+        # and what people ask must not collect in the error log.
+        hide_parameters=True,
     )
 
 

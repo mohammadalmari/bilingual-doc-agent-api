@@ -11,6 +11,7 @@ from app.answering.chat_model import ChatModelDep
 from app.answering.service import answer_question
 from app.core.database import SessionDep
 from app.ingestion.embedder import EmbedderDep
+from app.retrieval.reranker import RerankerDep
 
 # A question is a sentence or two. The limit is what keeps one request from
 # making the embedder and the chat model read a megabyte.
@@ -28,7 +29,11 @@ class QuestionRequest(BaseModel):
 
 @router.post("", response_class=EventSourceResponse)
 async def ask(
-    body: QuestionRequest, session: SessionDep, embedder: EmbedderDep, chat_model: ChatModelDep
+    body: QuestionRequest,
+    session: SessionDep,
+    embedder: EmbedderDep,
+    reranker: RerankerDep,
+    chat_model: ChatModelDep,
 ) -> AsyncIterable[ServerSentEvent]:
     """
     Ask a question about the documents, in Arabic or English.
@@ -49,6 +54,10 @@ async def ask(
     A stream ends with exactly one `final` or one `error`.
     """
     async for event in answer_question(
-        body.question, session=session, embedder=embedder, chat_model=chat_model
+        body.question,
+        session=session,
+        embedder=embedder,
+        reranker=reranker,
+        chat_model=chat_model,
     ):
         yield ServerSentEvent(event=event.event, data=event)

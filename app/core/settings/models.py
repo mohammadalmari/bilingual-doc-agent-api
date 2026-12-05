@@ -1,7 +1,9 @@
 """
-The models the app calls: the embedding model and the chat model.
+The models the app calls: the embedding model, the re-ranker and the chat
+model.
 
-The embedding model always runs in this process. The chat model sits behind
+The embedding model and the re-ranker always run in this process. The chat
+model sits behind
 one interface (``app.answering.chat_model``) and is picked by provider and
 name, so switching between the hosted and a local model is configuration.
 """
@@ -24,6 +26,10 @@ class ModelsSettings(EnvironmentSettings):
     # The vector column is 1024-dimensional: a model of another size needs a
     # schema change.
     embedding_model: str = "BAAI/bge-m3"
+
+    # A Hugging Face id of a cross-encoder. Nothing is stored under it, so a
+    # change needs only the new model's weights on disk.
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
 
     chat_model_provider: ChatModelProvider = "anthropic"
 

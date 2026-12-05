@@ -1,15 +1,20 @@
 """
-The retrieval function: a question in, the passages nearest to it out.
+The retrieval function: a question in, the passages that best answer it out.
 
 This is the only path from a question to chunks. Everything that answers
-goes through it, so a filter added here (a document, a date range) holds
-everywhere.
+goes through it, so its filters (documents, a date range) hold everywhere.
 
-Vector search only, for now: the question is embedded with the same model
-as the chunks and compared by cosine distance.
+Three steps. Two searches, the legs, each give a ranked list of chunks:
+vector search, with the question embedded by the same model as the chunks,
+and Postgres full-text search, which finds the exact term (a circular's
+number, a name) that an embedding blurs. The lists are merged by reciprocal
+rank fusion. The best of the merged list are then scored against the
+question by the re-ranker, and its order is the one returned.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import date
 
 from asyncer import asyncify
 from pgvector.sqlalchemy import Vector
@@ -17,27 +22,108 @@ from sqlalchemy import bindparam, text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.embedder import Embedder
-from app.ingestion.models import EMBEDDING_DIMENSIONS
+from app.ingestion.models import EMBEDDING_DIMENSIONS, SEARCH_CONFIGURATION
+from app.retrieval.fusion import reciprocal_rank_fusion
+from app.retrieval.reranker import Reranker
 
 # How many passages a question gets. Also what bounds the prompt's size.
 PASSAGE_LIMIT = 8
+
+# How many chunks each leg may put forward, and how many of the merged list
+# the re-ranker reads. The second is what a question costs: the re-ranker
+# reads every candidate in full. Neither number is tuned.
+LEG_LIMIT = 30
+CANDIDATE_LIMIT = 30
+
+# In both legs the filters are written the same way. A filter that is not
+# asked for arrives as NULL and lets every row through. A document with no
+# publication date is in no range: it cannot be shown to belong.
 
 # Ordered by the distance operator itself, with the model as a plain equality,
 # which is the shape the per-model index (see the migrations) can serve.
 _NEAREST = text(
     """
-    SELECT chunk.id, chunk.text, document.id, document.title_en, document.title_ar,
-           page.number, page.label,
-           1 - (embedding.vector <=> CAST(:question AS vector)) AS score
+    SELECT chunk.id
     FROM embedding
     JOIN chunk ON chunk.id = embedding.chunk_id
     JOIN page ON page.id = chunk.page_id
     JOIN document ON document.id = page.document_id
     WHERE embedding.model = :model
+      AND (CAST(:document_ids AS text[]) IS NULL
+           OR document.id = ANY(CAST(:document_ids AS text[])))
+      AND (CAST(:published_from AS date) IS NULL
+           OR document.publication_date >= CAST(:published_from AS date))
+      AND (CAST(:published_to AS date) IS NULL
+           OR document.publication_date <= CAST(:published_to AS date))
     ORDER BY embedding.vector <=> CAST(:question AS vector)
     LIMIT :limit
     """
 ).bindparams(bindparam("question", type_=Vector(EMBEDDING_DIMENSIONS)))
+
+# A chunk matches when it has any of the question's terms, not all of them:
+# a question is a sentence, and no chunk repeats it word for word. Postgres
+# parses the question (plainto_tsquery takes any text and gives terms joined
+# by AND) and the ANDs are then turned into ORs.
+#
+# The chunk with the most different terms of the question comes first, and
+# Postgres's own rank only orders chunks that have as many. On its own a
+# rank rewards repetition: chunks that say "report" and "says" over and over
+# came before the one chunk with "circular 17".
+_MATCHING = text(
+    """
+    WITH question AS (
+        SELECT CAST(
+            replace(
+                CAST(plainto_tsquery(CAST(:configuration AS regconfig), :question) AS text),
+                ' & ', ' | '
+            ) AS tsquery
+        ) AS terms,
+        tsvector_to_array(
+            to_tsvector(CAST(:configuration AS regconfig), :question)
+        ) AS lexemes
+    )
+    SELECT chunk.id
+    FROM question
+    JOIN chunk ON chunk.search_vector @@ question.terms
+    JOIN page ON page.id = chunk.page_id
+    JOIN document ON document.id = page.document_id
+    WHERE (CAST(:document_ids AS text[]) IS NULL
+           OR document.id = ANY(CAST(:document_ids AS text[])))
+      AND (CAST(:published_from AS date) IS NULL
+           OR document.publication_date >= CAST(:published_from AS date))
+      AND (CAST(:published_to AS date) IS NULL
+           OR document.publication_date <= CAST(:published_to AS date))
+    ORDER BY cardinality(ARRAY(
+                 SELECT unnest(question.lexemes)
+                 INTERSECT
+                 SELECT unnest(tsvector_to_array(chunk.search_vector))
+             )) DESC,
+             ts_rank(chunk.search_vector, question.terms) DESC,
+             chunk.id
+    LIMIT :limit
+    """
+)
+
+_PASSAGES = text(
+    """
+    SELECT chunk.id, chunk.text, document.id, document.title_en, document.title_ar,
+           page.number, page.label
+    FROM chunk
+    JOIN page ON page.id = chunk.page_id
+    JOIN document ON document.id = page.document_id
+    WHERE chunk.id = ANY(:chunk_ids)
+    """
+)
+
+
+@dataclass(frozen=True)
+class DateRange:
+    """
+    Publication dates, both ends included. An end left as None is open.
+    """
+
+    start: date | None = None
+    end: date | None = None
 
 
 @dataclass(frozen=True)
@@ -52,20 +138,72 @@ class Passage:
     # The physical page, from 1, and what the document calls it.
     page_number: int
     page_label: str | None
-    # Cosine similarity to the question: 1 is the same direction.
+    # What the re-ranker gave the passage for this question: higher is more
+    # relevant. The scale is the re-ranker's own; bge-reranker-v2-m3 gives a
+    # number between 0 and 1.
     score: float
 
 
 async def retrieve(
-    session: AsyncSession, embedder: Embedder, question: str, *, limit: int = PASSAGE_LIMIT
+    session: AsyncSession,
+    embedder: Embedder,
+    reranker: Reranker,
+    question: str,
+    *,
+    date_range: DateRange | None = None,
+    document_ids: Collection[str] | None = None,
+    limit: int = PASSAGE_LIMIT,
 ) -> list[Passage]:
-    """The `limit` passages nearest to the question, nearest first."""
+    """
+    The `limit` passages that best answer the question, best first.
+
+    `date_range` keeps only documents published within it, and `document_ids`
+    only those documents. An empty `document_ids` is a filter no document
+    passes, not the absence of one.
+
+    Only reads, and ends the session's transaction once it has read, before
+    the re-ranker starts: the connection must not wait out a model. It ends
+    it by rolling back, so commit what the session has written before
+    calling this, and read again any object loaded through the session
+    before it: a rollback expires them.
+    """
+    if isinstance(document_ids, str):
+        # A string is a collection of strings, its characters, and those
+        # match no document: the caller would take a mistake for "nothing
+        # found".
+        raise TypeError("document_ids takes a collection of document ids, not one id as a string")
+    scope = {
+        "document_ids": None if document_ids is None else list(document_ids),
+        "published_from": None if date_range is None else date_range.start,
+        "published_to": None if date_range is None else date_range.end,
+    }
     # The model blocks for as long as it computes.
     [vector] = await asyncify(embedder.embed)([question])
-    rows = await (await session.connection()).execute(
-        _NEAREST, {"question": vector, "model": embedder.model, "limit": limit}
+    connection = await session.connection()
+    nearest = await connection.scalars(
+        _NEAREST, {"question": vector, "model": embedder.model, "limit": LEG_LIMIT, **scope}
     )
-    return [
+    matching = await connection.scalars(
+        _MATCHING,
+        {
+            # Postgres cannot store the NUL character, nor take it in a query.
+            "question": question.replace("\x00", " "),
+            "configuration": SEARCH_CONFIGURATION,
+            "limit": LEG_LIMIT,
+            **scope,
+        },
+    )
+    candidates = reciprocal_rank_fusion([nearest.all(), matching.all()])[:CANDIDATE_LIMIT]
+    found = {row[0]: row for row in await connection.execute(_PASSAGES, {"chunk_ids": candidates})}
+    # In the merged order, which is the order the re-ranker's ties keep. A
+    # chunk deleted since the searches ran is no longer a candidate.
+    chosen = [found[chunk_id] for chunk_id in candidates if chunk_id in found]
+    await session.rollback()
+    if not chosen:
+        return []
+
+    scores = await reranker.score(question, [row[1] for row in chosen])
+    passages = [
         Passage(
             chunk_id=row[0],
             text=row[1],
@@ -74,7 +212,9 @@ async def retrieve(
             title_ar=row[4],
             page_number=row[5],
             page_label=row[6],
-            score=float(row[7]),
+            score=float(score),
         )
-        for row in rows
+        for row, score in zip(chosen, scores, strict=True)
     ]
+    passages.sort(key=lambda passage: passage.score, reverse=True)
+    return passages[:limit]

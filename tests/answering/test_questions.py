@@ -8,12 +8,14 @@ in (the API does not check a login before ticket 29).
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.chunk import chunk
 from app.ingestion.embed import embed
 from app.ingestion.models import Document, Page
 from tests.answering.conftest import Say, ScriptedChatModel, passage_tags, shown_passages
+from tests.conftest import MakeDocument
 from tests.helpers import ENGLISH_REPORT_TITLE, QUESTIONS, HashingEmbedder, ask, named
 
 pytestmark = pytest.mark.anyio
@@ -44,6 +46,34 @@ async def test_an_answerable_question_is_answered_with_citations_to_the_right_pa
     assert "42 kilometres" in pipeline["snippet"]
     assert revenue["locator"] == {"type": "page", "page": 5, "page_label": "3"}
     assert "58.3 million dinars" in revenue["snippet"]
+
+
+async def test_a_question_that_hinges_on_one_exact_term_cites_the_page_full_text_search_finds(
+    client: AsyncClient,
+    english_report: str,
+    make_document: MakeDocument,
+    chat_model: ScriptedChatModel,
+) -> None:
+    """
+    The keyword-only question. Its one term is "dinar", which the report
+    writes "dinars": full-text search holds the two as one word, and the
+    stand-in embedding model, which compares whole words, does not.
+    """
+    # Ten pages that vector search finds nearer than any page of the report,
+    # since they repeat the question's other words. More than a question is
+    # shown: without full-text search the report's page is not among them.
+    await make_document(
+        "minutes",
+        [f"What about the minutes of meeting {n}? What about the agenda?" for n in range(1, 11)],
+    )
+    chat_model.script = [REVENUE]
+
+    events = await ask(client, "What about the dinar?")
+
+    [citation] = named(events, "citation")
+    assert citation["document_id"] == english_report
+    assert citation["locator"] == {"type": "page", "page": 5, "page_label": "3"}
+    assert "58.3 million dinars" in citation["snippet"]
 
 
 async def test_the_final_event_has_every_sentence_with_its_handles_and_each_citation(
@@ -232,6 +262,30 @@ async def test_a_failing_chat_model_ends_the_stream_with_a_safe_error_and_logs_w
     assert events[-1][0] == "error"
     assert "sk-secret" not in str(events)
     assert "sk-secret" in caplog.text
+
+
+async def test_a_failing_search_ends_in_a_safe_error_and_the_question_is_not_logged(
+    client: AsyncClient,
+    english_report: str,
+    chat_model: ScriptedChatModel,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    The question is a parameter of the full-text search, and a database
+    error lists a statement's parameters unless told not to. What people
+    ask must not collect in the error log.
+    """
+    # A patch, to make the search fail after the question was bound to it.
+    failing = text("SELECT 1 / 0 WHERE CAST(:question AS text) IS NOT NULL")
+    monkeypatch.setattr("app.retrieval.service._MATCHING", failing)
+
+    events = await ask(client, "Is clinic-visit-4471 mentioned in the report?")
+
+    assert [name for name, _ in events] == ["status", "error"]
+    assert "division by zero" in caplog.text
+    assert "clinic-visit-4471" not in caplog.text
+    assert chat_model.prompts == []
 
 
 @pytest.mark.parametrize(

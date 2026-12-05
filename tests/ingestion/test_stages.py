@@ -178,6 +178,24 @@ async def test_chunks_are_whole_paragraphs_and_no_longer_than_the_limit(db: Asyn
     assert "\n\n".join(chunk_.text for chunk_ in fourth) == fourth_page.text
 
 
+async def test_a_chunk_carries_a_search_vector_of_its_text_under_the_english_configuration(
+    db: AsyncSession,
+) -> None:
+    await extract(db, ENGLISH_REPORT_PDF, DETAILS)
+
+    await chunk(db)
+
+    # "kilometre" is not in the report; "kilometres" is, on the third page.
+    # Only a vector made with English stemming holds the two as one term.
+    matches = col(Chunk.search_vector).bool_op("@@")(func.to_tsquery("english", "kilometre"))
+    pages = (
+        await db.exec(
+            select(Page.number).join(Chunk, col(Chunk.page_id) == col(Page.id)).where(matches)
+        )
+    ).all()
+    assert pages == [3]
+
+
 async def test_a_chunk_carries_the_heading_it_stands_under(db: AsyncSession) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
 

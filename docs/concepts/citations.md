@@ -67,8 +67,8 @@ the passage's start.
 
 ## What a first-time reader should know
 
-- **A handle means something for one question only.** `P1` is the nearest
-  passage of that question. Nothing stores it.
+- **A handle means something for one question only.** `P1` is the best
+  passage of that question, by the re-ranker's score. Nothing stores it.
 - **`page_label` is for showing, never for looking up.** It can be null,
   repeat within a document, or be a roman numeral.
 - **A sentence with no surviving handle is not in the final answer**, even

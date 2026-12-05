@@ -30,7 +30,7 @@ names.
 | pytest options | `pytest.toml` |
 | Coverage settings and the minimum | `.coveragerc` |
 | Shared fixtures | `tests/conftest.py` |
-| Shared constants, the stand-in embedding model, reading an event stream | `tests/helpers.py` |
+| Shared constants, the stand-in embedding model and re-ranker, reading an event stream | `tests/helpers.py` |
 | Tests, in a folder per feature that mirrors `app/` | `tests/core/`, `tests/ingestion/`, `tests/retrieval/`, `tests/answering/` |
 | The scripted chat model | `tests/answering/conftest.py` |
 | Fixture documents, and the scripts that wrote them | `tests/fixtures/` |
@@ -67,6 +67,8 @@ the same database; `tests/core/test_production.py` does.
 | `db` | A session from the app's own factory. Commit what a request should see |
 | `settings` | The settings the app was built with |
 | `embedder` | The stand-in embedding model, for a test that ingests |
+| `reranker` | The stand-in re-ranker, for a test that calls the retrieval function |
+| `make_document` | Puts a document in as rows, a page per text, then chunks and embeds it with the real stages. For a test where the text matters, not the file |
 | `english_report` | The English fixture PDF put through the three real stages. Gives the document's id |
 | `chat_model` (in `tests/answering/`) | The scripted chat model the app will use. Set its `script` |
 
@@ -76,6 +78,13 @@ the same database; `tests/core/test_production.py` does.
   hashed to one of the 1024 dimensions. Texts that share words come out
   near each other, and the same text gives the same vector in every
   process. It is installed for every test.
+- **The re-ranker** is `OrderKeepingReranker`: the first text it is
+  given scores highest. Retrieval then returns what its two searches and
+  their fusion put forward, in their order, so a test of those is not a
+  test of a scoring rule made up for the tests. It is installed for every
+  test. The app's own re-ranker is tested apart, in
+  `tests/retrieval/test_reranker.py`, with the library that runs the
+  model replaced.
 - **The chat model** is `ScriptedChatModel`: a test lists the sentences
   to write and, for each, a phrase from the document; the model cites the
   passage it was shown that contains the phrase. It streams its reply a
@@ -132,10 +141,14 @@ uv run pytest -p randomly --randomly-seed=<n>  # repeat a random order
   again when the suite has many.
 - **A table a test creates stays until the run ends.** It is emptied, not
   dropped. `leftovers` in `tests/core/test_database.py` is one.
-- **One test takes about eight seconds of an eleven-second run**:
-  `tests/answering/test_models.py` imports sentence-transformers, and
-  with it torch, to see that the app does not download a model. Nothing
-  else imports them.
+- **One test takes about eight seconds of a twelve-second run**:
+  whichever of the two in `tests/answering/test_models.py` runs first
+  imports sentence-transformers, and with it torch, to see that the app
+  does not download a model. Nothing else imports them.
+- **The stand-in embedding model compares whole words**, so for it
+  "dinar" and "dinars" have nothing in common, and a text of the
+  question's own stop words is the nearest there is. The tests of
+  full-text search and of fusion are built on those two facts.
 - **The scripted chat model reads the prompt.** It finds the passages by
   the `<passage handle="…">` layout. A change to how passages are shown
   breaks it in one place, `tests/answering/conftest.py`.

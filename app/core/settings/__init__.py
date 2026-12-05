@@ -8,7 +8,8 @@ than swapping settings classes per environment.
 - ``environment``: env loading, DEBUG, ALLOWED_HOSTS
 - ``security``: HTTPS/HSTS, request limits, CORS, headers
 - ``services``: database, logging
-- ``models``: the embedding model, the chat model and its credential
+- ``models``: the embedding model, the re-ranker, the chat model and its
+  credential
 
 Modules only ever import from ``environment``, never from each other.
 

@@ -10,12 +10,18 @@ with this module.
 from datetime import date
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, Column, Index, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Column, Computed, Index, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlmodel import Field, SQLModel
 
 # BGE-M3 and multilingual-e5 are both 1024-dimensional, so one vector column
 # serves both (ADR 4).
 EMBEDDING_DIMENSIONS = 1024
+
+# The Postgres full-text configuration chunks are indexed under, and so the
+# one a question has to be parsed under. Every chunk is English until chunks
+# carry their language.
+SEARCH_CONFIGURATION = "english"
 
 PDF = "pdf"
 SPREADSHEET = "spreadsheet"
@@ -70,6 +76,8 @@ class Chunk(SQLModel, table=True):
         CheckConstraint(
             "start_offset >= 0 AND end_offset > start_offset", name="chunk_offsets_in_order"
         ),
+        # The full-text search of retrieval.
+        Index("ix_chunk_search_vector", "search_vector", postgresql_using="gin"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -80,6 +88,17 @@ class Chunk(SQLModel, table=True):
     text: str
     # The nearest heading at or before the chunk, for the embedding input.
     heading: str | None = None
+    # The text as full-text search sees it: stemmed, without stop words.
+    # Postgres computes it from `text`, so no chunk is without one and none
+    # is stale. Never set from here.
+    search_vector: str | None = Field(
+        default=None,
+        sa_column=Column(
+            TSVECTOR,
+            Computed(f"to_tsvector('{SEARCH_CONFIGURATION}', text)", persisted=True),
+            nullable=False,
+        ),
+    )
 
 
 class Embedding(SQLModel, table=True):

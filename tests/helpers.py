@@ -55,6 +55,25 @@ class HashingEmbedder:
         return [value / length for value in vector]
 
 
+class OrderKeepingReranker:
+    """
+    A stand-in for the re-ranker with no opinion: the first text it is given
+    scores highest, the last lowest. What comes back from retrieval is then
+    what the two searches and their fusion put forward, in their order.
+    """
+
+    def __init__(self) -> None:
+        # The question and the texts of each call, for a test that asks
+        # what was re-ranked.
+        self.questions: list[str] = []
+        self.given: list[list[str]] = []
+
+    async def score(self, question: str, texts: Sequence[str]) -> list[float]:
+        self.questions.append(question)
+        self.given.append(list(texts))
+        return [1 / position for position in range(1, len(texts) + 1)]
+
+
 type Event = tuple[str, dict[str, Any]]
 
 
