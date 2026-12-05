@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.answering import router as questions
+from app.answering.chat_model import build_chat_model
 from app.core import health
 from app.core.database import check_connection, create_engine, create_session_factory
 from app.core.logs import configure_logging
@@ -10,6 +12,7 @@ from app.core.security import install_security
 from app.core.security.middleware import OPENAPI_URL
 from app.core.settings import Settings, get_settings
 from app.core.settings.security import MAX_BODY_SIZE
+from app.ingestion.embedder import SentenceTransformerEmbedder
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,6 +36,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await check_connection(engine)
             app.state.engine = engine
             app.state.sessions = create_session_factory(engine)
+            # Neither of these loads or calls a model yet: the embedder
+            # reads its weights on first use, the chat model is a client.
+            app.state.embedder = SentenceTransformerEmbedder(
+                settings.embedding_model, download=False
+            )
+            app.state.chat_model = build_chat_model(settings)
             yield
         finally:
             await engine.dispose()
@@ -48,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     install_security(app, settings)
     app.include_router(health.router)
+    app.include_router(questions.router)
 
     return app
 

@@ -5,7 +5,8 @@ that way, and where the code lives.
 
 | Page | What it covers |
 | ---- | -------------- |
-| [Database](database.md) | The one engine, the session per request, who commits, the connection string, the health check |
+| [Citations](citations.md) | Passage handles, the two numbers of a page, how a handle becomes a citation and when it is stripped |
+| [Database](database.md) | The one engine, the session per request, who commits, the connection string, migrations, the health check |
 | [Testing](testing.md) | The throwaway test database, the shared app, what is reset between tests, the coverage minimum, the commands |
 
 ## Adding a concept

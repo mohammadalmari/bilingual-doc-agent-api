@@ -1,0 +1,129 @@
+"""
+The ingestion command, `python -m app.ingestion`: each stage run on its own
+with the arguments a person would type, against the real database. The
+embedding model is a stand-in.
+
+The command starts its own event loop, as it does from a shell, so the tests
+call it from a worker thread.
+"""
+
+from datetime import date
+
+import pytest
+from asyncer import asyncify
+from sqlmodel import func, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.core.settings import Settings
+from app.ingestion.__main__ import main
+from app.ingestion.models import Chunk, Document, Embedding, Page
+from tests.helpers import ENGLISH_REPORT_PDF, HashingEmbedder
+
+pytestmark = pytest.mark.anyio
+
+EXTRACT = ["extract", str(ENGLISH_REPORT_PDF), "--id", "water-2023"]
+
+
+async def _run(arguments: list[str], settings: Settings, embedder: HashingEmbedder) -> None:
+    await asyncify(main)(arguments, settings=settings, embedder=embedder)
+
+
+async def _count(db: AsyncSession, table: type[Page | Chunk | Embedding]) -> int:
+    return (await db.exec(select(func.count()).select_from(table))).one()
+
+
+async def test_each_stage_is_its_own_command_and_says_what_it_did(
+    db: AsyncSession,
+    settings: Settings,
+    embedder: HashingEmbedder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await _run([*EXTRACT, "--title-en", "Water Report 2023"], settings, embedder)
+    after_extract = (await _count(db, Page), await _count(db, Chunk), await _count(db, Embedding))
+    await _run(["chunk"], settings, embedder)
+    after_chunk = (await _count(db, Page), await _count(db, Chunk), await _count(db, Embedding))
+    await _run(["embed"], settings, embedder)
+    after_embed = (await _count(db, Page), await _count(db, Chunk), await _count(db, Embedding))
+
+    chunks = after_chunk[1]
+    assert after_extract == (5, 0, 0)
+    assert after_chunk == (5, chunks, 0)
+    assert after_embed == (5, chunks, chunks)
+    assert chunks > 0
+    assert capsys.readouterr().out.splitlines() == [
+        "water-2023: 5 pages",
+        f"{chunks} chunks",
+        f"{chunks} embeddings",
+    ]
+
+
+async def test_extract_stores_what_the_arguments_say_about_the_document(
+    db: AsyncSession, settings: Settings, embedder: HashingEmbedder
+) -> None:
+    arguments = [
+        *EXTRACT,
+        "--title-ar",
+        "تقرير المياه ٢٠٢٣",
+        "--publisher",
+        "Example Water Authority",
+        "--publication-date",
+        "2024-03-01",
+        "--origin-url",
+        "https://water.example.org/report-2023.pdf",
+    ]
+
+    await _run(arguments, settings, embedder)
+
+    document = await db.get_one(Document, "water-2023")
+    assert document.title_ar == "تقرير المياه ٢٠٢٣"
+    assert document.title_en is None
+    assert document.publisher == "Example Water Authority"
+    assert document.publication_date == date(2024, 3, 1)
+    assert document.origin_url == "https://water.example.org/report-2023.pdf"
+
+
+async def test_chunk_and_embed_can_be_told_to_work_on_one_document(
+    db: AsyncSession,
+    settings: Settings,
+    embedder: HashingEmbedder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await _run([*EXTRACT, "--title-en", "Water Report 2023"], settings, embedder)
+
+    await _run(["chunk", "--document", "some-other-document"], settings, embedder)
+    await _run(["chunk", "--document", "water-2023"], settings, embedder)
+    await _run(["embed", "--document", "some-other-document"], settings, embedder)
+
+    chunks = await _count(db, Chunk)
+    assert chunks > 0
+    assert await _count(db, Embedding) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "0 chunks",
+        f"{chunks} chunks",
+        "0 embeddings",
+    ]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        EXTRACT,  # no title in either language
+        ["extract", str(ENGLISH_REPORT_PDF), "--title-en", "Water Report 2023"],  # no id
+        [*EXTRACT, "--title-en", "Water Report", "--publication-date", "March 2024"],  # not a date
+        ["publish"],  # not a stage
+        [],
+    ],
+)
+async def test_arguments_that_make_no_sense_end_the_command_with_usage_and_store_nothing(
+    db: AsyncSession,
+    settings: Settings,
+    embedder: HashingEmbedder,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        await _run(arguments, settings, embedder)
+
+    assert exit_.value.code == 2
+    assert "usage:" in capsys.readouterr().err
+    assert await _count(db, Page) == 0

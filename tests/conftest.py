@@ -3,8 +3,8 @@ Shared fixtures.
 
 Tests run against a real Postgres with pgvector, in a database with a random
 name that exists only for this run (one per worker when run in parallel). Its
-tables are emptied after every test, so tests can't see each other's data, and
-the database is dropped at the end.
+tables are made by the app's own migrations and emptied after every test, so
+tests can't see each other's data, and the database is dropped at the end.
 
 Which server: ``TEST_DATABASE_URL`` if set, else ``DATABASE_URL``, else the
 app's default. Both are read from the environment or ``.env``. The database
@@ -15,6 +15,10 @@ Building an app costs time, so tests share one. A module that needs a
 different one (production mode, say) overrides the module-scoped
 ``settings_overrides`` fixture and gets its own.
 
+No test loads or calls a real model. The embedder is replaced by a
+deterministic one for every test; the chat model by one that fails until a
+test scripts it (``tests/answering/conftest.py``).
+
 Async tests opt in with ``pytestmark = pytest.mark.anyio`` at the top of the
 module.
 """
@@ -23,10 +27,13 @@ import os
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from asgi_lifespan import LifespanManager
+from asyncer import asyncify
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import Field, SecretStr
@@ -45,10 +52,16 @@ for _name in [name for name in os.environ if name.startswith("FASTAPI_")]:
     del os.environ[_name]
 os.environ["FASTAPI_DEBUG"] = "true"
 
+from app.answering.chat_model import get_chat_model  # noqa: E402
 from app.core.database import SessionFactory  # noqa: E402
 from app.core.settings import Settings, get_settings  # noqa: E402
 from app.core.settings.environment import ROOT_DIR  # noqa: E402
+from app.ingestion.chunk import chunk  # noqa: E402
+from app.ingestion.embed import embed  # noqa: E402
+from app.ingestion.embedder import get_embedder  # noqa: E402
+from app.ingestion.extract import extract  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.helpers import ENGLISH_REPORT, ENGLISH_REPORT_PDF, HashingEmbedder  # noqa: E402
 
 # asgi-lifespan gives startup 5 seconds by default, which a busy database
 # server can exceed; a slow start should be slow, not an error.
@@ -98,6 +111,16 @@ def database_url(server_url: SecretStr, database_name: str) -> SecretStr:
     return SecretStr(url.render_as_string(hide_password=False))
 
 
+def _migrate(url: SecretStr) -> None:
+    """Bring a database to the newest migration, as `alembic upgrade head` does."""
+    # Built without alembic.ini, whose logging setup would switch off the
+    # loggers the tests listen to.
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "migrations"))
+    config.attributes["database_url"] = url.get_secret_value()
+    command.upgrade(config, "head")
+
+
 def _one_off_engine(url: SecretStr) -> AsyncEngine:
     # AUTOCOMMIT: CREATE and DROP DATABASE cannot run inside a transaction.
     # NullPool: no connection may stay open to a database about to be dropped.
@@ -127,6 +150,9 @@ async def _test_database(
         async with database.connect() as connection:
             await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await database.dispose()
+        # The tables come from the migrations, so the tests run against the
+        # schema a deployment has. Alembic blocks; keep it off the event loop.
+        await asyncify(_migrate)(database_url)
         yield
     finally:
         async with server.connect() as connection:
@@ -146,6 +172,9 @@ def _build_settings(database_url: SecretStr, scratch: Path, overrides: dict[str,
         # assert on.
         "cors_allowed_origins": [],
         "cors_allow_credentials": False,
+        # Not a key. Set so that production-mode apps start, and so that one
+        # in the developer's shell is never used.
+        "ANTHROPIC_API_KEY": "not-a-key",
         # Production-mode apps write log files; keep them out of the project.
         "log_dir": scratch / "logs",
         **overrides,
@@ -181,10 +210,17 @@ def settings(
 # --- app --------------------------------------------------------------------
 
 
+def _unscripted_chat_model() -> NoReturn:
+    raise AssertionError("This test reaches the chat model: script it with `chat_model`")
+
+
 def _use_settings(app: FastAPI, settings: Settings) -> None:
     # Routes read settings through SettingsDep, which would otherwise load
     # them from the environment and ignore what this app was built with.
     app.dependency_overrides[get_settings] = lambda: settings
+    # No test may load the real embedding model or call the real chat model.
+    app.dependency_overrides[get_embedder] = HashingEmbedder
+    app.dependency_overrides[get_chat_model] = _unscripted_chat_model
 
 
 @pytest.fixture(scope="session")
@@ -262,3 +298,24 @@ async def client(app: FastAPI) -> AsyncGenerator[AsyncClient]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://localhost") as client:
         yield client
+
+
+# --- the corpus -------------------------------------------------------------
+
+
+@pytest.fixture
+def embedder() -> HashingEmbedder:
+    """The deterministic embedder, for a test that ingests or counts its calls."""
+    return HashingEmbedder()
+
+
+@pytest.fixture
+async def english_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
+    """
+    The English fixture PDF, put through the three real stages. Only the
+    embedding model is a stand-in. Gives the document's id.
+    """
+    await extract(db, ENGLISH_REPORT_PDF, ENGLISH_REPORT)
+    await chunk(db)
+    await embed(db, embedder)
+    return ENGLISH_REPORT.id

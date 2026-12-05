@@ -28,6 +28,11 @@ uv run pytest --cov
 The tests need a Postgres with pgvector: `TEST_DATABASE_URL` in `.env`, or
 `DATABASE_URL` when that is not set.
 
+Tables are made by Alembic migrations. A change to a `models.py` comes with a
+migration in the same commit (`uv run alembic revision --autogenerate -m
+"..."`, then read what it wrote), and `uv run alembic upgrade head` applies
+it to the development database.
+
 Fix the cause of a failure rather than suppressing it. When a suppression is
 truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.
 
