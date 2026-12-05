@@ -10,6 +10,7 @@ than swapping settings classes per environment.
 - ``services``: database, logging
 - ``models``: the embedding model, the re-ranker, the chat model and its
   credential
+- ``search``: the full-text configurations
 
 Modules only ever import from ``environment``, never from each other.
 
@@ -33,11 +34,12 @@ from typing import Annotated
 from fastapi import Depends
 
 from .models import ModelsSettings
+from .search import SearchSettings
 from .security import SecuritySettings
 from .services import ServicesSettings
 
 
-class Settings(SecuritySettings, ServicesSettings, ModelsSettings):
+class Settings(SecuritySettings, ServicesSettings, ModelsSettings, SearchSettings):
     """Every setting in one object."""
 
 

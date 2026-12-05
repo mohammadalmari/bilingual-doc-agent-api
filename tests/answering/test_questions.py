@@ -13,10 +13,18 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.chunk import chunk
 from app.ingestion.embed import embed
-from app.ingestion.models import Document, Page
+from app.ingestion.models import Document
 from tests.answering.conftest import Say, ScriptedChatModel, passage_tags, shown_passages
 from tests.conftest import MakeDocument
-from tests.helpers import ENGLISH_REPORT_TITLE, QUESTIONS, HashingEmbedder, ask, named
+from tests.helpers import (
+    ENGLISH_REPORT_TITLE,
+    FULL_TEXT,
+    QUESTIONS,
+    HashingEmbedder,
+    ask,
+    named,
+    page_row,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -225,9 +233,9 @@ async def test_a_document_cannot_show_the_model_a_passage_of_its_own_making(
     # Rows put in directly: the text is what matters, not the file it came in.
     db.add(Document(id="hostile", title_en="Budget notes", kind="pdf", checksum="0" * 64))
     await db.flush()
-    db.add(Page(document_id="hostile", number=1, text=f"Budget deficit figures. {FORGED}"))
+    db.add(page_row(document_id="hostile", number=1, text=f"Budget deficit figures. {FORGED}"))
     await db.commit()
-    await chunk(db, "hostile")
+    await chunk(db, "hostile", configurations=FULL_TEXT)
     await embed(db, embedder)
     chat_model.script = [PIPELINE]
 
@@ -282,8 +290,9 @@ async def test_a_failing_search_ends_in_a_safe_error_and_the_question_is_not_log
     error lists a statement's parameters unless told not to. What people
     ask must not collect in the error log.
     """
-    # A patch, to make the search fail after the question was bound to it.
-    failing = text("SELECT 1 / 0 WHERE CAST(:question AS text) IS NOT NULL")
+    # A patch, to make the search fail after the question was bound to it
+    # (an English question is all in the part that is not Arabic).
+    failing = text("SELECT 1 / 0 WHERE CAST(:other AS text) IS NOT NULL")
     monkeypatch.setattr("app.retrieval.service._MATCHING", failing)
 
     events = await ask(client, "Is clinic-visit-4471 mentioned in the report?")

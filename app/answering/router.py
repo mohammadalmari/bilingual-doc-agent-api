@@ -12,6 +12,7 @@ from app.answering.service import answer_question
 from app.core.database import SessionDep
 from app.core.settings import SettingsDep
 from app.ingestion.embedder import EmbedderDep
+from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import RerankerDep
 
 # A question is a sentence or two. The limit is what keeps one request from
@@ -65,5 +66,6 @@ async def ask(
         reranker=reranker,
         chat_model=chat_model,
         threshold=settings.reranker_threshold,
+        configurations=FullTextConfigurations.from_settings(settings),
     ):
         yield ServerSentEvent(event=event.event, data=event)

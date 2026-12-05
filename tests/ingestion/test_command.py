@@ -17,7 +17,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.settings import Settings
 from app.ingestion.__main__ import main
 from app.ingestion.models import Chunk, Document, Embedding, Page
-from tests.helpers import ENGLISH_REPORT_PDF, HashingEmbedder
+from tests.helpers import BROKEN_REPORT_PDF, ENGLISH_REPORT_PDF, HashingEmbedder
 
 pytestmark = pytest.mark.anyio
 
@@ -127,3 +127,39 @@ async def test_arguments_that_make_no_sense_end_the_command_with_usage_and_store
     assert exit_.value.code == 2
     assert "usage:" in capsys.readouterr().err
     assert await _count(db, Page) == 0
+
+
+async def test_extract_and_chunk_report_a_document_left_out_of_the_corpus_and_why(
+    db: AsyncSession,
+    settings: Settings,
+    embedder: HashingEmbedder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    broken = ["extract", str(BROKEN_REPORT_PDF), "--id", "port-2021", "--title-ar", "الميناء"]
+
+    await _run(broken, settings, embedder)
+    await _run(["chunk"], settings, embedder)
+
+    extracted, *chunked = capsys.readouterr().out.splitlines()
+    assert extracted.startswith("port-2021: 4 pages, excluded from the corpus:")
+    for reason in ("page 2 is unexpected script", "page 3 is reversed", "page 4 is scanned"):
+        assert reason in extracted
+    assert chunked == [
+        "0 chunks",
+        "port-2021: excluded from the corpus "
+        "(page 2 unexpected script, page 3 reversed, page 4 scanned)",
+    ]
+    assert await _count(db, Chunk) == 0
+
+
+async def test_chunk_indexes_under_the_configurations_the_settings_name(
+    db: AsyncSession, settings: Settings, embedder: HashingEmbedder
+) -> None:
+    """A name Postgres does not know fails the stage: the setting reached it."""
+    unknown = settings.model_copy(update={"full_text_configuration_english": "no_such_one"})
+    await _run([*EXTRACT, "--title-en", "Water Report 2023"], settings, embedder)
+
+    with pytest.raises(Exception, match="no_such_one"):
+        await _run(["chunk"], unknown, embedder)
+
+    assert await _count(db, Chunk) == 0

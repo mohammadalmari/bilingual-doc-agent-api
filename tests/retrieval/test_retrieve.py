@@ -15,9 +15,11 @@ from datetime import date
 import pytest
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.ingestion.chunk import chunk
+from app.ingestion.text import FullTextConfigurations
 from app.retrieval.service import DateRange, retrieve
 from tests.conftest import MakeDocument
-from tests.helpers import ENGLISH_REPORT_TITLE, HashingEmbedder, OrderKeepingReranker
+from tests.helpers import ENGLISH_REPORT_TITLE, FULL_TEXT, HashingEmbedder, OrderKeepingReranker
 
 pytestmark = pytest.mark.anyio
 
@@ -48,7 +50,9 @@ def unembedded() -> HashingEmbedder:
 async def test_the_best_passage_is_the_one_about_the_question_with_where_it_is_from(
     db: AsyncSession, embedder: HashingEmbedder, reranker: OrderKeepingReranker, english_report: str
 ) -> None:
-    passages = await retrieve(db, embedder, reranker, "kilometres of pipeline replaced")
+    passages = await retrieve(
+        db, embedder, reranker, "kilometres of pipeline replaced", configurations=FULL_TEXT
+    )
 
     best = passages[0]
     assert "42 kilometres of pipeline" in best.text
@@ -61,7 +65,9 @@ async def test_the_best_passage_is_the_one_about_the_question_with_where_it_is_f
 async def test_no_more_passages_come_back_than_asked_for(
     db: AsyncSession, embedder: HashingEmbedder, reranker: OrderKeepingReranker, english_report: str
 ) -> None:
-    passages = await retrieve(db, embedder, reranker, "revenue in million dinars", limit=2)
+    passages = await retrieve(
+        db, embedder, reranker, "revenue in million dinars", configurations=FULL_TEXT, limit=2
+    )
 
     assert len(passages) == 2
     assert len({passage.chunk_id for passage in passages}) == 2
@@ -75,8 +81,12 @@ async def test_only_embeddings_from_the_questions_own_model_are_searched(
     english_report: str,
 ) -> None:
     """Vectors from two models are not comparable, whatever their distance says."""
-    with_its_own = await retrieve(db, embedder, reranker, ONLY_VECTOR_SEARCH_MATCHES)
-    with_another = await retrieve(db, unembedded, reranker, ONLY_VECTOR_SEARCH_MATCHES)
+    with_its_own = await retrieve(
+        db, embedder, reranker, ONLY_VECTOR_SEARCH_MATCHES, configurations=FULL_TEXT
+    )
+    with_another = await retrieve(
+        db, unembedded, reranker, ONLY_VECTOR_SEARCH_MATCHES, configurations=FULL_TEXT
+    )
 
     assert with_its_own != []
     assert with_another == []
@@ -85,7 +95,12 @@ async def test_only_embeddings_from_the_questions_own_model_are_searched(
 async def test_an_empty_corpus_has_no_passages_and_nothing_to_re_rank(
     db: AsyncSession, embedder: HashingEmbedder, reranker: OrderKeepingReranker
 ) -> None:
-    assert await retrieve(db, embedder, reranker, "kilometres of pipeline replaced") == []
+    assert (
+        await retrieve(
+            db, embedder, reranker, "kilometres of pipeline replaced", configurations=FULL_TEXT
+        )
+        == []
+    )
     assert reranker.given == []
 
 
@@ -99,7 +114,9 @@ async def test_full_text_search_finds_an_english_word_written_in_another_form(
     english_report: str,
 ) -> None:
     """The English configuration: "dinar" is the word the report writes "dinars"."""
-    passages = await retrieve(db, unembedded, reranker, "What about the dinar?")
+    passages = await retrieve(
+        db, unembedded, reranker, "What about the dinar?", configurations=FULL_TEXT
+    )
 
     assert [passage.page_number for passage in passages] == [5]
     assert "58.3 million dinars" in passages[0].text
@@ -116,7 +133,9 @@ async def test_full_text_search_finds_an_arabic_word_in_an_arabic_chunk(
         ["انخفض التسرب إلى ٢٧ بالمئة.", "استبدلت الهيئة ٤٢ كيلومتراً من الأنابيب القديمة."],
     )
 
-    passages = await retrieve(db, unembedded, reranker, "كم كيلومتراً استبدلت الهيئة؟")
+    passages = await retrieve(
+        db, unembedded, reranker, "كم كيلومتراً استبدلت الهيئة؟", configurations=FULL_TEXT
+    )
 
     assert [passage.page_number for passage in passages] == [2]
 
@@ -127,6 +146,7 @@ async def test_full_text_search_finds_an_arabic_word_in_an_arabic_chunk(
         "what about the",  # only stop words: no term is left to search for
         "& | ! ( ) <-> :* '",  # what a full-text query is written in, as text
         "؟ ، ٪",  # only Arabic punctuation
+        "ماذا عن هذا؟",  # only Arabic stop words, which the Arabic configuration keeps
         "\x00",  # the one character Postgres takes in no text at all
     ],
 )
@@ -137,7 +157,7 @@ async def test_a_question_with_no_term_in_it_matches_nothing_and_is_not_an_error
     english_report: str,
     question: str,
 ) -> None:
-    assert await retrieve(db, unembedded, reranker, question) == []
+    assert await retrieve(db, unembedded, reranker, question, configurations=FULL_TEXT) == []
 
 
 async def test_a_question_is_searched_for_as_text_whatever_characters_it_has(
@@ -148,7 +168,7 @@ async def test_a_question_is_searched_for_as_text_whatever_characters_it_has(
 ) -> None:
     question = "dinars\x00 & !(nothing) | 'quoted' <-> :*"
 
-    passages = await retrieve(db, unembedded, reranker, question)
+    passages = await retrieve(db, unembedded, reranker, question, configurations=FULL_TEXT)
 
     assert [passage.page_number for passage in passages] == [5]
 
@@ -171,10 +191,111 @@ async def test_the_chunk_with_more_of_the_questions_terms_comes_before_chunks_re
     await make_document("circulars", ["Circular 17 amends the report on tariffs."])
 
     passages = await retrieve(
-        db, unembedded, reranker, "What does the report say about circular 17?"
+        db,
+        unembedded,
+        reranker,
+        "What does the report say about circular 17?",
+        configurations=FULL_TEXT,
     )
 
     assert passages[0].document_id == "circulars"
+
+
+# --- full-text search in Arabic ---
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "شَغَّلَتِ الهيئةُ الحافلاتِ الكهربائيةَ",  # with every vowel mark
+        "أنشأت إدارة الصيانة ورشاً",  # alef with hamza, where the text has none
+        "متى انتهى العمل؟",  # alef maqsura, where the text writes ya
+        "الهـــيئة",  # stretched with tatweel
+    ],
+)
+async def test_an_arabic_question_finds_text_spelt_without_its_marks_and_letter_forms(
+    db: AsyncSession,
+    unembedded: HashingEmbedder,
+    reranker: OrderKeepingReranker,
+    make_document: MakeDocument,
+    question: str,
+) -> None:
+    await make_document("other", ["انخفض عدد الحوادث في المدينة."])
+    await make_document(
+        "plain",
+        ["شغلت الهيئة الحافلات الكهربائية وانشات ادارة الصيانة ورشا حتي انتهي العمل."],
+    )
+
+    passages = await retrieve(db, unembedded, reranker, question, configurations=FULL_TEXT)
+
+    assert [passage.document_id for passage in passages] == ["plain"]
+
+
+async def test_arabic_digits_in_a_question_find_the_same_number_in_western_digits_and_back(
+    db: AsyncSession,
+    unembedded: HashingEmbedder,
+    reranker: OrderKeepingReranker,
+    make_document: MakeDocument,
+) -> None:
+    await make_document("western", ["بلغ عدد الحافلات 315 حافلة."])
+    await make_document("arabic", ["بلغ عدد الحوادث ١٢٧ حادثا."])
+
+    by_arabic_digits = await retrieve(
+        db, unembedded, reranker, "\u0663\u0661\u0665", configurations=FULL_TEXT
+    )
+    by_western_digits = await retrieve(db, unembedded, reranker, "127", configurations=FULL_TEXT)
+
+    assert [passage.document_id for passage in by_arabic_digits] == ["western"]
+    assert [passage.document_id for passage in by_western_digits] == ["arabic"]
+
+
+async def test_an_arabic_word_finds_another_form_of_it_under_the_arabic_configuration_only(
+    db: AsyncSession,
+    unembedded: HashingEmbedder,
+    reranker: OrderKeepingReranker,
+    make_document: MakeDocument,
+) -> None:
+    """
+    "سائق" (a driver) and "السائقين" (the drivers) are one word to the
+    Arabic stemmer. Under `simple`, the configuration it can be compared
+    with, each is only itself. The chunks are indexed under each in turn,
+    as the setting would have the chunk stage do.
+    """
+    simple = FullTextConfigurations(arabic="simple", english="simple")
+    await make_document("drivers", ["تلقى جميع السائقين تدريبا."])
+
+    stemmed = await retrieve(db, unembedded, reranker, "سائق", configurations=FULL_TEXT)
+    await chunk(db, "drivers", configurations=simple)
+    unstemmed = await retrieve(db, unembedded, reranker, "سائق", configurations=simple)
+    exact = await retrieve(db, unembedded, reranker, "السائقين", configurations=simple)
+
+    assert [passage.document_id for passage in stemmed] == ["drivers"]
+    assert unstemmed == []
+    assert [passage.document_id for passage in exact] == ["drivers"]
+
+
+async def test_an_arabic_chunk_with_the_term_comes_before_chunks_repeating_stop_words(
+    db: AsyncSession,
+    unembedded: HashingEmbedder,
+    reranker: OrderKeepingReranker,
+    make_document: MakeDocument,
+) -> None:
+    """
+    Postgres's Arabic configuration keeps "في", "من" and "عن": without a
+    list of its own, every one of them in a question would be a term, and
+    more chunks have two of them than a search puts forward.
+    """
+    await make_document(
+        "minutes",
+        [f"محضر رقم {n}: " + "تحدث في الاجتماع عن من حضر وعن من غاب. " * 8 for n in range(35)],
+    )
+    await make_document("port", ["استقبل الميناء سفنا كثيرة."])
+
+    passages = await retrieve(
+        db, unembedded, reranker, "ماذا في التقرير عن الميناء من معلومات؟", configurations=FULL_TEXT
+    )
+
+    assert passages[0].document_id == "port"
 
 
 # --- fusion ---
@@ -197,7 +318,9 @@ async def test_a_chunk_both_searches_find_comes_before_a_nearer_one_only_vector_
         ],
     )
 
-    passages = await retrieve(db, embedder, reranker, "What about the meters?")
+    passages = await retrieve(
+        db, embedder, reranker, "What about the meters?", configurations=FULL_TEXT
+    )
 
     assert [passage.page_number for passage in passages][:2] == [2, 1]
 
@@ -222,7 +345,9 @@ async def test_passages_come_back_in_the_re_rankers_order_each_with_its_score(
     # re-ranker prefers the revenue page, and its word is the last one.
     reranker = PhraseReranker("58.3 million dinars")
 
-    passages = await retrieve(db, embedder, reranker, "kilometres of pipeline replaced")
+    passages = await retrieve(
+        db, embedder, reranker, "kilometres of pipeline replaced", configurations=FULL_TEXT
+    )
 
     assert "58.3 million dinars" in passages[0].text
     assert len(passages) > 1
@@ -247,7 +372,9 @@ async def test_no_transaction_is_open_while_the_re_ranker_reads(
 
     watching = Watching()
 
-    passages = await retrieve(db, embedder, watching, "kilometres of pipeline replaced")
+    passages = await retrieve(
+        db, embedder, watching, "kilometres of pipeline replaced", configurations=FULL_TEXT
+    )
 
     assert passages != []
     assert watching.open_while_scoring is False
@@ -266,7 +393,9 @@ async def test_the_re_ranker_reads_the_question_and_only_the_best_merged_candida
     await make_document("near", [f"What about the item {n}? What about the." for n in range(35)])
     await make_document("matching", [f"Pipeline section {n} was replaced." for n in range(35)])
 
-    passages = await retrieve(db, embedder, reranker, "What about the pipelines?")
+    passages = await retrieve(
+        db, embedder, reranker, "What about the pipelines?", configurations=FULL_TEXT
+    )
 
     [given] = reranker.given
     assert reranker.questions == ["What about the pipelines?"]
@@ -291,12 +420,24 @@ async def test_a_document_filter_keeps_every_other_document_out_of_both_searches
 
     # Once through each search alone, then through both.
     by_vector = await retrieve(
-        db, embedder, reranker, ONLY_VECTOR_SEARCH_MATCHES, document_ids=["second"]
+        db,
+        embedder,
+        reranker,
+        ONLY_VECTOR_SEARCH_MATCHES,
+        configurations=FULL_TEXT,
+        document_ids=["second"],
     )
     by_full_text = await retrieve(
-        db, unembedded, reranker, "pipelines", document_ids=["second", "third"]
+        db,
+        unembedded,
+        reranker,
+        "pipelines",
+        configurations=FULL_TEXT,
+        document_ids=["second", "third"],
     )
-    by_both = await retrieve(db, embedder, reranker, "the pipelines", document_ids=["third"])
+    by_both = await retrieve(
+        db, embedder, reranker, "the pipelines", configurations=FULL_TEXT, document_ids=["third"]
+    )
 
     assert {passage.document_id for passage in by_vector} == {"second"}
     assert {passage.document_id for passage in by_full_text} == {"second", "third"}
@@ -312,14 +453,23 @@ async def test_one_document_id_given_as_a_string_is_refused_not_read_letter_by_l
     what an honest "nothing found" looks like.
     """
     with pytest.raises(TypeError, match="document_ids"):
-        await retrieve(db, embedder, reranker, "the pipeline replaced", document_ids=english_report)
+        await retrieve(
+            db,
+            embedder,
+            reranker,
+            "the pipeline replaced",
+            configurations=FULL_TEXT,
+            document_ids=english_report,
+        )
 
 
 async def test_an_empty_document_filter_lets_nothing_through(
     db: AsyncSession, embedder: HashingEmbedder, reranker: OrderKeepingReranker, english_report: str
 ) -> None:
     """Not the same as no filter: a caller allowed no documents gets none."""
-    passages = await retrieve(db, embedder, reranker, "the pipeline replaced", document_ids=[])
+    passages = await retrieve(
+        db, embedder, reranker, "the pipeline replaced", configurations=FULL_TEXT, document_ids=[]
+    )
 
     assert passages == []
 
@@ -352,9 +502,16 @@ async def test_a_date_range_keeps_only_documents_published_within_it_in_both_sea
     await make_document("undated", [text])
 
     by_vector = await retrieve(
-        db, embedder, reranker, ONLY_VECTOR_SEARCH_MATCHES, date_range=date_range
+        db,
+        embedder,
+        reranker,
+        ONLY_VECTOR_SEARCH_MATCHES,
+        configurations=FULL_TEXT,
+        date_range=date_range,
     )
-    by_full_text = await retrieve(db, unembedded, reranker, "pipelines", date_range=date_range)
+    by_full_text = await retrieve(
+        db, unembedded, reranker, "pipelines", configurations=FULL_TEXT, date_range=date_range
+    )
 
     assert {passage.document_id for passage in by_vector} == expected
     assert {passage.document_id for passage in by_full_text} == expected

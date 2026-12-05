@@ -24,6 +24,7 @@ from app.ingestion.chunk import chunk
 from app.ingestion.embed import embed
 from app.ingestion.embedder import Embedder, SentenceTransformerEmbedder
 from app.ingestion.extract import DocumentDetails, extract
+from app.ingestion.text import FullTextConfigurations
 
 type Stage = Callable[[AsyncSession], Awaitable[str]]
 
@@ -52,7 +53,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _stage(arguments: argparse.Namespace, embedder: Embedder) -> Stage:
+def _stage(arguments: argparse.Namespace, settings: Settings, embedder: Embedder) -> Stage:
     """The chosen stage as a function of a session that says what it did."""
 
     async def run_extract(session: AsyncSession) -> str:
@@ -64,10 +65,15 @@ def _stage(arguments: argparse.Namespace, embedder: Embedder) -> Stage:
             publication_date=arguments.publication_date,
             origin_url=arguments.origin_url,
         )
-        return f"{arguments.id}: {await extract(session, arguments.path, details)} pages"
+        return (await extract(session, arguments.path, details)).describe()
 
     async def run_chunk(session: AsyncSession) -> str:
-        return f"{await chunk(session, arguments.document)} chunks"
+        report = await chunk(
+            session,
+            arguments.document,
+            configurations=FullTextConfigurations.from_settings(settings),
+        )
+        return report.describe()
 
     async def run_embed(session: AsyncSession) -> str:
         return f"{await embed(session, embedder, arguments.document)} embeddings"
@@ -99,7 +105,7 @@ def main(
     # Making this does not load the model; only the embed stage uses it.
     embedder = embedder or SentenceTransformerEmbedder(settings.embedding_model, download=True)
 
-    sys.stdout.write(asyncio.run(_run(_stage(arguments, embedder), settings)) + "\n")
+    sys.stdout.write(asyncio.run(_run(_stage(arguments, settings, embedder), settings)) + "\n")
 
 
 if __name__ == "__main__":  # pragma: no cover - the tests call main()
