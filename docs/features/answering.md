@@ -131,11 +131,17 @@ model is Claude, through `langchain-anthropic`.
   1.8 has no setting for it.
 - **Anyone who can reach the route can ask**, and each question costs a
   model call. There is no login and no rate limit yet.
-- **The route has not been run against Claude.** With the real embedding
-  model a question reaches `answering`; no key was set where the route
-  was built, so the call to the provider was never made. Whether
-  LangChain streams Claude's structured output as the growing JSON the
-  tests script is therefore unconfirmed.
+- **An answer takes a few seconds, and the first one longer.** Against
+  BGE-M3 and `claude-opus-5-5`, on the six chunks of the fixture: the
+  first question took 15.6 s, most of it loading the embedding model;
+  an Arabic question about the English report then took 3.0 s and was
+  answered in Arabic, cited to the right page; a question the report
+  cannot answer took 1.7 s and ended in `error`. One run of each. A
+  question sent about 1,700 input tokens and got 150 to 180 back.
+- **An unanswerable question depends on the model returning no
+  sentences.** It did in that run. Nothing else stops an answer from
+  passages that are merely the nearest; see
+  [retrieval](retrieval.md#known-costs-and-limits).
 - **A missing key reads as a connection error in the log.** The client
   refuses to send a request with an empty key and LangChain reports
   "Connection to api.anthropic.com failed". The app warns at startup
