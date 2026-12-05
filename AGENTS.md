@@ -96,3 +96,6 @@ Read the one that applies before writing. They are in
 - Hooks in [.claude/settings.json](.claude/settings.json) format each Python
   file after an edit, and stop a turn from ending while changed Python fails
   format, lint or types. They back step 3 up; they don't replace it.
+- A third hook keeps agents out of `.env`, through the file tools and the
+  shell alike. `.env.example` is open: read it and edit it. A change to the
+  real `.env` is the maintainer's to make.
