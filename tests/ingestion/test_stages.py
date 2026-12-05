@@ -1,6 +1,6 @@
 """
 The three ingestion stages, extract, chunk and embed, run on the English
-fixture PDF. Each is called as the ingestion command calls it, against the
+and Arabic fixture PDFs. Each is called as the ingestion command calls it, against the
 real database; only the embedding model is a stand-in.
 
 What a chunk's boundaries are is not asserted, only what must hold wherever
@@ -19,24 +19,31 @@ from asyncer import asyncify
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.ingestion.chunk import chunk
+from app.ingestion.chunk import chunk, estimated_tokens
 from app.ingestion.embed import embed
 from app.ingestion.extract import DocumentDetails, extract
 from app.ingestion.models import Chunk, Document, Embedding, Page
 from tests.helpers import (
+    ARABIC_REPORT,
+    ARABIC_REPORT_PDF,
+    BROKEN_REPORT,
+    BROKEN_REPORT_PDF,
     DIMENSIONS,
     ENGLISH_REPORT,
     ENGLISH_REPORT_PDF,
     ENGLISH_REPORT_TITLE,
+    FULL_TEXT,
     HashingEmbedder,
+    page_row,
 )
 
 pytestmark = pytest.mark.anyio
 
 DETAILS = ENGLISH_REPORT
-# 400 tokens at about four characters each. Written out rather than imported:
-# if the limit grew by accident, the tests should notice.
-LONGEST_CHUNK = 1600
+# The most tokens a chunk may be, as the chunk stage estimates them. Written
+# out rather than imported: if the limit grew by accident, the tests should
+# notice.
+LONGEST_CHUNK = 400
 
 # A second document from the same file, for the tests that work on one of two.
 OTHER = DocumentDetails(id="another-report", title_ar="تقرير آخر")
@@ -67,7 +74,7 @@ async def _chunk_ids(db: AsyncSession, document_id: str) -> set[int | None]:
 async def test_extract_stores_the_document_and_a_page_per_physical_page_with_its_label(
     db: AsyncSession,
 ) -> None:
-    pages_read = await extract(db, ENGLISH_REPORT_PDF, DETAILS)
+    pages_read = (await extract(db, ENGLISH_REPORT_PDF, DETAILS)).pages
 
     document = await db.get_one(Document, DETAILS.id)
     pages = (await db.exec(select(Page).order_by(col(Page.number)))).all()
@@ -151,7 +158,7 @@ async def test_every_chunk_is_the_run_of_its_one_page_that_its_offsets_name(
 ) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
 
-    made = await chunk(db)
+    made = (await chunk(db, configurations=FULL_TEXT)).chunks
 
     chunks = await _chunks_with_pages(db, DETAILS.id)
     assert made == len(chunks) > 0
@@ -164,11 +171,11 @@ async def test_every_chunk_is_the_run_of_its_one_page_that_its_offsets_name(
 async def test_chunks_are_whole_paragraphs_and_no_longer_than_the_limit(db: AsyncSession) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
 
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
 
     chunks = await _chunks_with_pages(db, DETAILS.id)
     for chunk_, page in chunks:
-        assert len(chunk_.text) <= LONGEST_CHUNK
+        assert estimated_tokens(chunk_.text) <= LONGEST_CHUNK
         assert set(chunk_.text.split("\n\n")) <= set(page.text.split("\n\n"))
     # The fourth page is longer than one chunk may be, so it is cut, and no
     # paragraph of it is lost or repeated.
@@ -178,12 +185,12 @@ async def test_chunks_are_whole_paragraphs_and_no_longer_than_the_limit(db: Asyn
     assert "\n\n".join(chunk_.text for chunk_ in fourth) == fourth_page.text
 
 
-async def test_a_chunk_carries_a_search_vector_of_its_text_under_the_english_configuration(
+async def test_a_chunk_carries_a_search_vector_of_its_english_words_under_the_english_configuration(
     db: AsyncSession,
 ) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
 
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
 
     # "kilometre" is not in the report; "kilometres" is, on the third page.
     # Only a vector made with English stemming holds the two as one term.
@@ -199,7 +206,7 @@ async def test_a_chunk_carries_a_search_vector_of_its_text_under_the_english_con
 async def test_a_chunk_carries_the_heading_it_stands_under(db: AsyncSession) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
 
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
 
     chunks = await _chunks_with_pages(db, DETAILS.id)
     headings = {chunk_.heading for chunk_, page in chunks if page.number == 4}
@@ -214,11 +221,11 @@ async def test_a_heading_at_the_foot_of_a_page_is_carried_to_the_next_pages_chun
     db.add(Document(id="two-pages", title_ar="تقرير", kind="pdf", checksum="0" * 64))
     await db.flush()
     first = "\n\n".join(["انخفض التسرب.", "صيانة الشبكة"])
-    db.add(Page(document_id="two-pages", number=1, text=first))
-    db.add(Page(document_id="two-pages", number=2, text="استبدلت الهيئة الأنابيب القديمة."))
+    db.add(page_row(document_id="two-pages", number=1, text=first))
+    db.add(page_row(document_id="two-pages", number=2, text="استبدلت الهيئة الأنابيب القديمة."))
     await db.commit()
 
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
 
     chunks = await _chunks_with_pages(db, "two-pages")
     assert [chunk_.heading for chunk_, page in chunks if page.number == 2] == ["صيانة الشبكة"]
@@ -229,12 +236,12 @@ async def test_chunking_again_needs_no_pdf_and_replaces_the_chunks_and_their_emb
 ) -> None:
     copy = Path(shutil.copy(ENGLISH_REPORT_PDF, tmp_path))
     await extract(db, copy, DETAILS)
-    first = await chunk(db)
+    first = (await chunk(db, configurations=FULL_TEXT)).chunks
     await embed(db, embedder)
     before = await _chunk_ids(db, DETAILS.id)
     await asyncify(copy.unlink)()
 
-    again = await chunk(db)
+    again = (await chunk(db, configurations=FULL_TEXT)).chunks
 
     assert again == first
     assert before.isdisjoint(await _chunk_ids(db, DETAILS.id))
@@ -245,11 +252,11 @@ async def test_chunking_again_needs_no_pdf_and_replaces_the_chunks_and_their_emb
 async def test_chunking_one_document_leaves_the_others_chunks_alone(db: AsyncSession) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
     await extract(db, ENGLISH_REPORT_PDF, OTHER)
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
     others_before = await _chunk_ids(db, OTHER.id)
     ours_before = await _chunk_ids(db, DETAILS.id)
 
-    made = await chunk(db, DETAILS.id)
+    made = (await chunk(db, DETAILS.id, configurations=FULL_TEXT)).chunks
 
     assert made == len(ours_before)
     assert await _chunk_ids(db, OTHER.id) == others_before
@@ -263,7 +270,7 @@ async def test_embed_stores_one_vector_per_chunk_under_the_models_name(
     db: AsyncSession, embedder: HashingEmbedder
 ) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
-    chunks = await chunk(db)
+    chunks = (await chunk(db, configurations=FULL_TEXT)).chunks
 
     made = await embed(db, embedder)
 
@@ -319,7 +326,7 @@ async def test_embedding_one_document_leaves_the_others_without(
 ) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
     await extract(db, ENGLISH_REPORT_PDF, OTHER)
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
 
     made = await embed(db, embedder, OTHER.id)
 
@@ -343,7 +350,7 @@ async def test_the_model_is_given_the_documents_titles_and_the_heading_with_the_
 
     both = DocumentDetails(id="both", title_en="Annual Report", title_ar="التقرير السنوي")
     await extract(db, ENGLISH_REPORT_PDF, both)
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
     recording = Recording()
 
     await embed(db, recording)
@@ -356,7 +363,7 @@ async def test_chunks_are_given_to_the_model_in_batches(
     db: AsyncSession, embedder: HashingEmbedder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
-    chunks = await chunk(db)
+    chunks = (await chunk(db, configurations=FULL_TEXT)).chunks
     # A patch, to make a batch smaller than the fixture: the real size
     # would need a document of more than thirty chunks.
     monkeypatch.setattr("app.ingestion.embed.BATCH_SIZE", chunks - 1)
@@ -374,10 +381,129 @@ async def test_a_model_whose_vectors_are_another_size_is_refused(db: AsyncSessio
             return [[0.6, 0.8, 0.0] for _ in texts]
 
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
 
     with pytest.raises(ValueError, match="3-dimensional"):
         await embed(db, Small(model="test/small"))
 
     await db.rollback()
     assert await _count(db, Embedding) == 0
+
+
+# --- Arabic documents ---
+
+
+async def test_extract_stores_arabic_text_as_letters_after_nfkc_not_presentation_forms(
+    db: AsyncSession,
+) -> None:
+    """The fixture's letters read back as presentation forms (U+FB50 to U+FEFF)."""
+    report = await extract(db, ARABIC_REPORT_PDF, ARABIC_REPORT)
+
+    pages = (await db.exec(select(Page).order_by(col(Page.number)))).all()
+    assert report.pages == 4
+    assert not report.excluded
+    assert not any(0xFB50 <= ord(character) <= 0xFEFF for page in pages for character in page.text)
+    assert "حافلة كهربائية" in pages[1].text
+    # Labels in Arabic-Indic digits are kept as the document prints them.
+    assert [page.label for page in pages] == [None, "\u0661", "\u0662", "\u0663"]
+
+
+async def test_each_page_keeps_its_raw_text_beside_a_normalised_copy(db: AsyncSession) -> None:
+    await extract(db, ARABIC_REPORT_PDF, ARABIC_REPORT)
+
+    pages = (await db.exec(select(Page).order_by(col(Page.number)))).all()
+    safety = pages[2]
+    # The raw text keeps the shadda and the Arabic-Indic digits; the copy
+    # has neither, and its alef maqsura is a ya.
+    assert "وتلقّى" in safety.text
+    assert "\u0661\u0662\u0667" in safety.text
+    assert "وتلقي" in safety.normalised_text
+    assert "127" in safety.normalised_text
+    # Alef with hamza below, as the second page spells "administration".
+    assert "إدارة" in pages[1].text
+    assert "ادارة" in pages[1].normalised_text
+    assert all(page.extraction_grade == "usable" for page in pages)
+
+
+async def test_a_document_with_failing_pages_is_stored_graded_and_reported_with_why(
+    db: AsyncSession,
+) -> None:
+    report = await extract(db, BROKEN_REPORT_PDF, BROKEN_REPORT)
+
+    pages = (await db.exec(select(Page).order_by(col(Page.number)))).all()
+    assert [page.extraction_grade for page in pages] == [
+        "usable",
+        "unexpected_script",
+        "reversed",
+        "scanned",
+    ]
+    assert report.excluded
+    assert [(page.number, page.grade.grade) for page in report.failing] == [
+        (2, "unexpected_script"),
+        (3, "reversed"),
+        (4, "scanned"),
+    ]
+    line = report.describe()
+    assert BROKEN_REPORT.id in line
+    assert "excluded" in line
+    assert all(f"page {number}" in line for number in (2, 3, 4))
+
+
+async def test_a_document_with_a_failing_page_gets_no_chunks_and_the_stage_says_so(
+    db: AsyncSession,
+) -> None:
+    await extract(db, BROKEN_REPORT_PDF, BROKEN_REPORT)
+    await extract(db, ARABIC_REPORT_PDF, ARABIC_REPORT)
+
+    report = await chunk(db, configurations=FULL_TEXT)
+
+    # Not even its good first page is searchable.
+    assert await _chunks_with_pages(db, BROKEN_REPORT.id) == []
+    assert len(await _chunks_with_pages(db, ARABIC_REPORT.id)) == report.chunks > 0
+    assert report.excluded == {
+        BROKEN_REPORT.id: [(2, "unexpected_script"), (3, "reversed"), (4, "scanned")]
+    }
+    assert BROKEN_REPORT.id in report.describe()
+
+
+async def test_chunks_are_tagged_arabic_english_or_mixed(db: AsyncSession) -> None:
+    await extract(db, ARABIC_REPORT_PDF, ARABIC_REPORT)
+    await extract(db, ENGLISH_REPORT_PDF, DETAILS)
+    db.add(Document(id="both", title_en="Both", kind="pdf", checksum="0" * 64))
+    await db.flush()
+    db.add(
+        page_row(
+            document_id="both",
+            number=1,
+            text="بلغت الإيرادات 58.3 مليون دينار. Revenue was 58.3 million dinars.",
+        )
+    )
+    await db.commit()
+
+    await chunk(db, configurations=FULL_TEXT)
+
+    languages = {
+        document_id: {chunk_.language for chunk_, _ in await _chunks_with_pages(db, document_id)}
+        for document_id in (ARABIC_REPORT.id, DETAILS.id, "both")
+    }
+    assert languages == {ARABIC_REPORT.id: {"ar"}, DETAILS.id: {"en"}, "both": {"mixed"}}
+
+
+async def test_an_arabic_chunk_is_indexed_under_the_arabic_configuration_from_its_normalised_text(
+    db: AsyncSession,
+) -> None:
+    """
+    "سائق" (a driver) is not in the report; "السائقين" (the drivers) is, on
+    the third page. Only Arabic stemming holds them as one term.
+    """
+    await extract(db, ARABIC_REPORT_PDF, ARABIC_REPORT)
+
+    await chunk(db, configurations=FULL_TEXT)
+
+    matches = col(Chunk.search_vector).bool_op("@@")(func.plainto_tsquery("arabic", "سائق"))
+    pages = (
+        await db.exec(
+            select(Page.number).join(Chunk, col(Chunk.page_id) == col(Page.id)).where(matches)
+        )
+    ).all()
+    assert pages == [3]

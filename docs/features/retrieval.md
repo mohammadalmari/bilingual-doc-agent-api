@@ -24,8 +24,13 @@
 1. **Two searches, the legs**, each give up to 30 chunk ids, best first:
    - *Vector search.* The question is embedded and compared by cosine
      distance with the chunks' embeddings under the same model.
-   - *Full-text search.* Postgres parses the question under the English
-     configuration and matches it against each chunk's `search_vector`
+   - *Full-text search.* The question is normalised as chunks are
+     (diacritics, alef forms, digits; see
+     [ingestion](ingestion.md#normalisation)) and split by script
+     (`search_terms` in `service.py`). Its Arabic words, less a list of
+     Arabic stop words, are parsed under the Arabic configuration, and the
+     rest under the English one; the two queries are joined by OR and
+     matched against each chunk's `search_vector`
      ([ingestion](ingestion.md#the-tables)). A chunk matches when it has
      any of the question's terms. The chunk with the most different terms
      of the question comes first; Postgres's rank (`ts_rank`) orders
@@ -67,10 +72,15 @@ uv run hf download BAAI/bge-reranker-v2-m3
   vectors of two models mean nothing, though Postgres will compute them.
   The query's `WHERE embedding.model = :model` is what keeps a second
   model's rows out (ADR 4).
-- **The question is parsed under the configuration the chunks were
-  indexed under.** Both read `SEARCH_CONFIGURATION` in
-  `app/ingestion/models.py`. Parsed under another, "dinar" and "dinars"
-  are two words again.
+- **The question is parsed under the configurations the chunks were
+  indexed under**, and normalised and split by the same functions
+  (`normalise` and `split_scripts` in `app/ingestion/text.py`). The route
+  and the chunk stage both read the configurations from the settings
+  (`FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC` and `_ENGLISH`), and
+  `retrieve` takes them as an argument with no default, so a caller
+  cannot forget them. Parsed under another configuration, "dinar" and
+  "dinars" are two words again; after changing the setting, run `chunk`
+  again.
 - **The app never downloads the re-ranker, and loads it by folder, not
   by name**, for the reasons the embedder does
   ([ingestion](ingestion.md#rules-that-are-easy-to-break)). Without the
@@ -140,12 +150,18 @@ uv run hf download BAAI/bge-reranker-v2-m3
   never written into a query as text. What is rewritten (`&` to `|`) is
   Postgres's own printed form of the parsed query, in which every term is
   quoted.
-- **The search vector is a column Postgres computes**, not one the chunk
-  stage writes: no chunk can be without it, and it cannot be stale.
-- **Every chunk is indexed as English for now.** Chunks do not carry
-  their language yet. Arabic words pass through the English
-  configuration unchanged, so an Arabic word still finds the chunk that
-  has it in exactly that form, and no other form of it.
+- **The search vector is written by the chunk stage**, in the same
+  statement that inserts the chunk, so no chunk is without one. It was a
+  column Postgres computed until the configurations became settings,
+  which a generated column cannot read.
+- **Arabic stop words are taken out of the question, in Python.**
+  Postgres's Arabic configuration has no stop-word list, and a list of
+  its own needs a file on the database server. Only the question's are
+  removed (`ARABIC_STOP_WORDS` in `service.py`): a chunk's stop words are
+  terms no question has, so they match nothing. Without the list, a
+  chunk with "في", "من" and "عن" had three of the question's terms, and
+  35 such chunks pushed the one with the question's real word out of the
+  leg.
 - **The re-ranker reads the chunk's text alone**, not the titles and
   heading the embedder is given. Not tuned.
 - **The re-ranker has the last word.** The order of the merged list
@@ -168,14 +184,13 @@ uv run hf download BAAI/bge-reranker-v2-m3
   enough is answering's: a question whose best passage is under the
   threshold is refused there (see
   [answering](answering.md#refusal)).
-- **In an Arabic question every word is a term**, "في" and "من"
-  included: the English configuration removes English stop words only.
-  A chunk that has several of them counts as having several of the
-  question's terms. This lasts until chunks carry their language and
-  Arabic ones are indexed under the Arabic configuration.
-- **Full-text search does nothing for a cross-language question.** An
-  Arabic question has no term an English chunk holds. That question rests
-  on the vector leg alone.
+- **The Arabic stop-word list is short and hand-made**: about seventy
+  particles, pronouns and question words, normalised. A word fused with
+  its prefix ("وفي", "بعد" as "وبعد") is not on it and stays a term.
+- **Full-text search does nothing for a cross-language question**, except
+  through numbers: an Arabic question has no word an English chunk holds,
+  but "٢٠٢٣" and "2023" are now the same term. Such a question rests on
+  the vector leg otherwise.
 - **A document with no publication date is in no date range.**
 - **A filter is checked after the vector index has chosen its
   neighbours** when Postgres plans the search through the index. A filter
@@ -222,7 +237,12 @@ uv run hf download BAAI/bge-reranker-v2-m3
   a question of stop words is one only vector search matches, and an
   embedding model nothing was embedded with leaves only full-text
   search. Covered: a word in another form (English), an exact Arabic
-  word, a question with no term in it or with the characters a full-text
+  word, an Arabic question spelt with vowel marks, hamza, alef maqsura or
+  tatweel against plain text, Arabic-Indic digits against Western ones
+  and back, an Arabic word in another form under the Arabic configuration
+  and not under `simple`, a chunk with the question's term against 35
+  repeating Arabic stop words, a question with no term in it (Arabic stop
+  words only, too) or with the characters a full-text
   query is written in, a chunk with three of the question's terms once
   against 35 that repeat two of them, a chunk both legs find coming
   first, the

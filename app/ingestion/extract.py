@@ -1,12 +1,19 @@
 """
 Stage one: read a PDF into a document row and one row per page.
 
+Every page's text is put through Unicode NFKC, stored beside its normalised
+copy, and graded. A document with a failing page is stored all the same, so
+that what failed can be looked up, but the chunk stage makes no chunks of
+it: it stays out of the corpus (ADR 8). The stage reports which pages fail
+and why.
+
 Running it again for the same document id replaces that document's pages,
 and with them its chunks and embeddings, which belong to pages that no
 longer exist. It runs neither of the later stages.
 """
 
 import hashlib
+import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -16,7 +23,9 @@ from asyncer import asyncify
 from sqlmodel import col, delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.ingestion.grade import PageGrade, grade_page
 from app.ingestion.models import PDF, Document, Page
+from app.ingestion.text import normalise
 
 # A paragraph break in a page's text. The chunk stage splits on it.
 PARAGRAPH_BREAK = "\n\n"
@@ -39,6 +48,37 @@ class ExtractedPage:
     number: int
     label: str | None
     text: str
+    grade: PageGrade
+
+
+@dataclass(frozen=True)
+class FailingPage:
+    number: int
+    grade: PageGrade
+
+
+@dataclass(frozen=True)
+class ExtractionReport:
+    """What the stage stored, and the pages that keep the document out."""
+
+    document_id: str
+    pages: int
+    failing: list[FailingPage]
+
+    @property
+    def excluded(self) -> bool:
+        return bool(self.failing)
+
+    def describe(self) -> str:
+        """One line for the person running the stage."""
+        line = f"{self.document_id}: {self.pages} pages"
+        if not self.excluded:
+            return line
+        reasons = "; ".join(
+            f"page {page.number} is {page.grade.grade.replace('_', ' ')}: {page.grade.reason}"
+            for page in self.failing
+        )
+        return f"{line}, excluded from the corpus: {reasons}"
 
 
 @dataclass(frozen=True)
@@ -53,16 +93,34 @@ def read_pdf(path: Path) -> ExtractedPdf:
     # Named as a PDF, so that PyMuPDF does not open whatever else it can
     # read (text, images, e-books) and store it as one.
     with pymupdf.open(path, filetype="pdf") as pdf:
-        pages = [
-            ExtractedPage(
-                number=number,
-                # An empty label means the PDF defines none for this page.
-                label=page.get_label() or None,
-                text=_page_text(page),
+        pages: list[ExtractedPage] = []
+        for number, page in enumerate(pdf, start=1):
+            text = _page_text(page)
+            pages.append(
+                ExtractedPage(
+                    number=number,
+                    # An empty label means the PDF defines none for this page.
+                    label=unicodedata.normalize("NFKC", page.get_label()) or None,
+                    text=text,
+                    grade=grade_page(text, _image_coverage(page)),
+                )
             )
-            for number, page in enumerate(pdf, start=1)
-        ]
     return ExtractedPdf(checksum=checksum, pages=pages)
+
+
+def _image_coverage(page: pymupdf.Page) -> float:
+    """
+    The share of the page's area that images cover, from 0 to 1. Overlapping
+    images are counted twice, which matters only past the point where the
+    page is covered anyway.
+    """
+    area = page.rect.get_area()
+    if area <= 0:  # pragma: no cover - PyMuPDF gives every page a size
+        return 0.0
+    covered = sum(
+        (pymupdf.Rect(image["bbox"]) & page.rect).get_area() for image in page.get_image_info()
+    )
+    return min(covered / area, 1.0)
 
 
 def _page_text(page: pymupdf.Page) -> str:
@@ -72,21 +130,27 @@ def _page_text(page: pymupdf.Page) -> str:
     A block is what PyMuPDF sees set apart by vertical space, which is how a
     paragraph looks on a page. Line breaks inside one are layout, not text,
     so they become spaces.
+
+    The text is put through Unicode NFKC first. Arabic often comes out of a
+    PDF as presentation forms, one code point per shape a letter takes
+    (initial, medial, final), and NFKC turns each back into its letter; it
+    also makes a no-break space a space and splits ligatures.
     """
     paragraphs: list[str] = []
     for block in page.get_text("blocks"):
         # (x0, y0, x1, y1, text, block number, block type); type 0 is text.
         if block[6] != 0:
             continue
-        paragraph = " ".join(str(block[4]).split())
+        paragraph = " ".join(unicodedata.normalize("NFKC", str(block[4])).split())
         if paragraph:
             paragraphs.append(paragraph)
     return PARAGRAPH_BREAK.join(paragraphs)
 
 
-async def extract(session: AsyncSession, path: Path, details: DocumentDetails) -> int:
+async def extract(session: AsyncSession, path: Path, details: DocumentDetails) -> ExtractionReport:
     """
-    Store the document and its pages, and commit. Returns the page count.
+    Store the document and its pages with their grades, and commit. Returns
+    how many pages there were, and the failing ones.
 
     The document row is updated in place when it exists, so its id, which
     citations and eval items point at, survives re-ingestion.
@@ -112,8 +176,23 @@ async def extract(session: AsyncSession, path: Path, details: DocumentDetails) -
     # The database cascades this to the pages' chunks and their embeddings.
     await session.exec(delete(Page).where(col(Page.document_id) == details.id))
     session.add_all(
-        Page(document_id=details.id, number=page.number, label=page.label, text=page.text)
+        Page(
+            document_id=details.id,
+            number=page.number,
+            label=page.label,
+            text=page.text,
+            normalised_text=normalise(page.text),
+            extraction_grade=page.grade.grade,
+        )
         for page in extracted.pages
     )
     await session.commit()
-    return len(extracted.pages)
+    return ExtractionReport(
+        document_id=details.id,
+        pages=len(extracted.pages),
+        failing=[
+            FailingPage(number=page.number, grade=page.grade)
+            for page in extracted.pages
+            if page.grade.failing
+        ],
+    )

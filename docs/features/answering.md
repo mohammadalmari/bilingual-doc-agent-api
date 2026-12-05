@@ -79,6 +79,14 @@ question has more Arabic words than words in any other script, English
 otherwise. It reads the question, not a model, because layer one must not
 call one.
 
+The same language is named to the model at the end of the question
+("Answer in Arabic."), so that an answer is in the language a refusal of
+the question would be in. Left to the model, a cross-language question
+(Arabic about an English document, or English about an Arabic one) can be
+answered in the passages' language. The run with Claude below answered
+both kinds in the language of the question; no test asserts it, since
+answer quality is the eval harness's.
+
 ## Settings
 
 Which chat model answers is two settings, the provider and the model's
@@ -221,6 +229,15 @@ map.
   was refused by the model in English and in Arabic, with no text
   streamed; "What about the dinar?" and the pipeline question for 2023,
   in both languages, were answered and cited.
+- **With the Arabic fixtures in place** (BGE-M3, `bge-reranker-v2-m3`,
+  `claude-opus-5-5`, one run each, the English report and both Arabic
+  reports ingested, the broken one excluded): "كم بلغت إيرادات الهيئة في
+  عام ٢٠٢١؟" was answered in Arabic citing page 4 (label ٣); "ماذا عن
+  ٣١٥؟" cited page 2, which writes 315 in Western digits; a question only
+  the broken report answers, about the port, was refused without a model
+  call; an English question about the Arabic report was answered in
+  English, and an Arabic one about the English report in Arabic, each
+  cited to the right page.
 - **A missing key reads as a connection error in the log.** The client
   refuses to send a request with an empty key and LangChain reports
   "Connection to api.anthropic.com failed". The app warns at startup
@@ -242,6 +259,12 @@ map.
   (a safe `error`, and the question is not in the log), the question's
   limits, and a sentence on an invented handle that is retried and then
   answered.
+- `test_arabic_documents.py`, over HTTP with the Arabic fixture PDFs: an
+  Arabic question cites the right page and label, Arabic-Indic digits in
+  a question find the page that writes the number in Western digits, and
+  the broken document is never among the passages the model is shown.
+- `test_search_configuration.py`, with an app of its own: the question
+  is parsed under the full-text configurations the settings name.
 - `test_refusals.py`, over HTTP: the three refusal paths. Layer one in
   English and Arabic with a re-ranker whose scores the test fixes, and a
   score exactly at the threshold, which is answered; `answerable` false;

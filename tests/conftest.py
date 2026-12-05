@@ -61,14 +61,20 @@ from app.ingestion.chunk import chunk  # noqa: E402
 from app.ingestion.embed import embed  # noqa: E402
 from app.ingestion.embedder import get_embedder  # noqa: E402
 from app.ingestion.extract import extract  # noqa: E402
-from app.ingestion.models import Document, Page  # noqa: E402
+from app.ingestion.models import Document  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.retrieval.reranker import get_reranker  # noqa: E402
 from tests.helpers import (  # noqa: E402
+    ARABIC_REPORT,
+    ARABIC_REPORT_PDF,
+    BROKEN_REPORT,
+    BROKEN_REPORT_PDF,
     ENGLISH_REPORT,
     ENGLISH_REPORT_PDF,
+    FULL_TEXT,
     HashingEmbedder,
     OrderKeepingReranker,
+    page_row,
 )
 
 # asgi-lifespan gives startup 5 seconds by default, which a busy database
@@ -332,9 +338,31 @@ async def english_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
     embedding model is a stand-in. Gives the document's id.
     """
     await extract(db, ENGLISH_REPORT_PDF, ENGLISH_REPORT)
-    await chunk(db)
+    await chunk(db, configurations=FULL_TEXT)
     await embed(db, embedder)
     return ENGLISH_REPORT.id
+
+
+@pytest.fixture
+async def arabic_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
+    """The Arabic fixture PDF that extracts well, through the three real stages."""
+    await extract(db, ARABIC_REPORT_PDF, ARABIC_REPORT)
+    await chunk(db, ARABIC_REPORT.id, configurations=FULL_TEXT)
+    await embed(db, embedder, ARABIC_REPORT.id)
+    return ARABIC_REPORT.id
+
+
+@pytest.fixture
+async def broken_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
+    """
+    The Arabic fixture PDF with failing pages, through the three real stages
+    as any document would be. Its first page reads well, and is the only one
+    of any fixture that mentions the port (الميناء).
+    """
+    await extract(db, BROKEN_REPORT_PDF, BROKEN_REPORT)
+    await chunk(db, BROKEN_REPORT.id, configurations=FULL_TEXT)
+    await embed(db, embedder, BROKEN_REPORT.id)
+    return BROKEN_REPORT.id
 
 
 class MakeDocument(Protocol):
@@ -363,9 +391,9 @@ def make_document(db: AsyncSession, embedder: HashingEmbedder) -> MakeDocument:
         )
         await db.flush()
         for number, text_ in enumerate(pages, start=1):
-            db.add(Page(document_id=id_, number=number, text=text_))
+            db.add(page_row(document_id=id_, number=number, text=text_))
         await db.commit()
-        await chunk(db, id_)
+        await chunk(db, id_, configurations=FULL_TEXT)
         await embed(db, embedder, id_)
         return id_
 

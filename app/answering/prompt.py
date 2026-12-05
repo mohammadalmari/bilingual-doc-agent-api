@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
+from app.answering.refusal import Language, question_language
 from app.retrieval.service import Passage
 
 SYSTEM_PROMPT = """\
@@ -88,15 +89,31 @@ def _as_text(untrusted: str) -> str:
     return _PASSAGE_TAG.sub("&lt;", untrusted)
 
 
+# The language the answer is asked for, by the language of the question.
+_LANGUAGE_NAMES: dict[Language, str] = {"ar": "Arabic", "en": "English"}
+
+
 def build_messages(question: str, passages: Mapping[str, Passage]) -> list[BaseMessage]:
-    """The conversation for one question: the instructions, then passages and question."""
+    """
+    The conversation for one question: the instructions, then passages and
+    question, and the language to answer in.
+
+    The language is named, not left to the model to infer: when the passages
+    are in the other language (a cross-language question), or the question
+    quotes a name in it, a model can answer in the passages' language. It is
+    the language a refusal of the same question would be in.
+    """
+    language = _LANGUAGE_NAMES[question_language(question)]
     shown = "\n".join(
         f'<passage handle="{handle}">\n{_as_text(passage.text)}\n</passage>'
         for handle, passage in passages.items()
     )
     return [
         SystemMessage(SYSTEM_PROMPT),
-        HumanMessage(f"<passages>\n{shown}\n</passages>\n\nQuestion: {_as_text(question)}"),
+        HumanMessage(
+            f"<passages>\n{shown}\n</passages>\n\nQuestion: {_as_text(question)}\n\n"
+            f"Answer in {language}."
+        ),
     ]
 
 

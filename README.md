@@ -49,6 +49,10 @@ uv run python -m app.ingestion chunk
 uv run python -m app.ingestion embed
 ```
 
+Arabic and English PDFs both work. A PDF with a page whose text comes out
+garbled, reversed or as a picture is kept out of the corpus whole, and
+`extract` says which page and why.
+
 The first `embed` downloads the embedding model, BGE-M3, about 2.3 GB,
 into the Hugging Face cache. The re-ranker, `bge-reranker-v2-m3`, is about
 the same size and is fetched once by hand:

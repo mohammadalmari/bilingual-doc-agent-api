@@ -11,6 +11,8 @@ from typing import Any
 from httpx import AsyncClient
 
 from app.ingestion.extract import DocumentDetails
+from app.ingestion.models import Page
+from app.ingestion.text import FullTextConfigurations, normalise
 
 # Written out rather than imported from the app: if a path changed by
 # accident, the tests should notice.
@@ -26,8 +28,36 @@ ENGLISH_REPORT_PDF = Path(__file__).parent / "fixtures" / "english-report.pdf"
 ENGLISH_REPORT_TITLE = "Example Water Authority Annual Report 2023"
 ENGLISH_REPORT = DocumentDetails(id="example-water-report-2023", title_en=ENGLISH_REPORT_TITLE)
 
+# The Arabic fixture documents. tests/fixtures/make_arabic_reports.py wrote
+# both PDFs and says what is on which page. The first extracts well; the
+# second has a page that extracts as garbage, one that extracts reversed,
+# and a scanned one.
+ARABIC_REPORT_PDF = Path(__file__).parent / "fixtures" / "arabic-report.pdf"
+ARABIC_REPORT_TITLE = "هيئة النقل المثالية: التقرير السنوي لعام 2021"
+ARABIC_REPORT = DocumentDetails(id="example-transport-report-2021", title_ar=ARABIC_REPORT_TITLE)
+BROKEN_REPORT_PDF = Path(__file__).parent / "fixtures" / "broken-arabic-report.pdf"
+BROKEN_REPORT = DocumentDetails(
+    id="example-port-report-2021", title_ar="ميناء المدينة المثالية: التقرير السنوي لعام 2021"
+)
+
+# The full-text configurations the settings name by default, for tests that
+# call the chunk stage or the retrieval function themselves.
+FULL_TEXT = FullTextConfigurations(arabic="arabic", english="english")
+
 # The size of the embedding table's vectors.
 DIMENSIONS = 1024
+
+
+def page_row(document_id: str, number: int, text: str, label: str | None = None) -> Page:
+    """A page as extraction stores one with usable text, for a test that puts rows in."""
+    return Page(
+        document_id=document_id,
+        number=number,
+        label=label,
+        text=text,
+        normalised_text=normalise(text),
+        extraction_grade="usable",
+    )
 
 
 class HashingEmbedder:

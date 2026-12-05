@@ -22,7 +22,8 @@ from sqlalchemy import bindparam, text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.embedder import Embedder
-from app.ingestion.models import EMBEDDING_DIMENSIONS, SEARCH_CONFIGURATION
+from app.ingestion.models import EMBEDDING_DIMENSIONS
+from app.ingestion.text import FullTextConfigurations, normalise, split_scripts
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.reranker import Reranker
 
@@ -65,6 +66,10 @@ _NEAREST = text(
 # parses the question (plainto_tsquery takes any text and gives terms joined
 # by AND) and the ANDs are then turned into ORs.
 #
+# The question comes in two parts, as chunks were indexed: its Arabic words,
+# parsed under the Arabic configuration, and the rest under the English one.
+# The two queries are joined by OR, and the terms of both are counted.
+#
 # The chunk with the most different terms of the question comes first, and
 # Postgres's own rank only orders chunks that have as many. On its own a
 # rank rewards repetition: chunks that say "report" and "says" over and over
@@ -74,12 +79,20 @@ _MATCHING = text(
     WITH question AS (
         SELECT CAST(
             replace(
-                CAST(plainto_tsquery(CAST(:configuration AS regconfig), :question) AS text),
+                CAST(plainto_tsquery(CAST(:arabic_configuration AS regconfig), :arabic)
+                     AS text),
+                ' & ', ' | '
+            ) AS tsquery
+        ) || CAST(
+            replace(
+                CAST(plainto_tsquery(CAST(:english_configuration AS regconfig), :other)
+                     AS text),
                 ' & ', ' | '
             ) AS tsquery
         ) AS terms,
         tsvector_to_array(
-            to_tsvector(CAST(:configuration AS regconfig), :question)
+            to_tsvector(CAST(:arabic_configuration AS regconfig), :arabic)
+            || to_tsvector(CAST(:english_configuration AS regconfig), :other)
         ) AS lexemes
     )
     SELECT chunk.id
@@ -103,6 +116,37 @@ _MATCHING = text(
     LIMIT :limit
     """
 )
+
+# Arabic words, normalised, that say nothing of what a question is about.
+# Postgres's Arabic configuration has no stop-word list, so without these
+# every "في" and "من" of a question would be a term, and a chunk would count
+# as matching the question for having them. Only the question's are taken
+# out: a chunk's are terms no question has.
+ARABIC_STOP_WORDS = frozenset(
+    {
+        "و", "ف", "ب", "ل", "ك",
+        "في", "من", "الي", "علي", "عن", "مع", "حتي", "منذ", "عند", "لدي",
+        "بين", "بعد", "قبل", "خلال", "حول", "ضد", "نحو",
+        "ان", "او", "ام", "ثم", "بل", "لكن", "اذا", "لو", "قد", "لقد",
+        "لا", "لم", "لن", "ما", "ماذا", "هل", "كم", "كيف", "متي", "اين", "لماذا", "اي",
+        "هذا", "هذه", "ذلك", "تلك", "هناك", "هنا",
+        "الذي", "التي", "الذين", "اللذين", "اللتين", "اللواتي",
+        "هو", "هي", "هم", "هن", "هما", "انا", "نحن", "انت", "انتم",
+        "كان", "كانت", "كانوا", "يكون", "تكون",
+        "كل", "بعض", "غير", "اكثر", "اقل", "جدا", "ايضا", "فقط",
+    }
+)  # fmt: skip
+
+
+def search_terms(question: str) -> tuple[str, str]:
+    """
+    A question as full-text search parses it: normalised as chunks are,
+    then split into its Arabic words, less the stop words, and the rest.
+    """
+    arabic, other = split_scripts(normalise(question))
+    words = [word for word in arabic.split() if word not in ARABIC_STOP_WORDS]
+    return " ".join(words), other
+
 
 _PASSAGES = text(
     """
@@ -150,6 +194,7 @@ async def retrieve(
     reranker: Reranker,
     question: str,
     *,
+    configurations: FullTextConfigurations,
     date_range: DateRange | None = None,
     document_ids: Collection[str] | None = None,
     limit: int = PASSAGE_LIMIT,
@@ -157,7 +202,9 @@ async def retrieve(
     """
     The `limit` passages that best answer the question, best first.
 
-    `date_range` keeps only documents published within it, and `document_ids`
+    `configurations` are the full-text configurations the chunks were
+    indexed under, which the settings name. `date_range` keeps only
+    documents published within it, and `document_ids`
     only those documents. An empty `document_ids` is a filter no document
     passes, not the absence of one.
 
@@ -183,12 +230,15 @@ async def retrieve(
     nearest = await connection.scalars(
         _NEAREST, {"question": vector, "model": embedder.model, "limit": LEG_LIMIT, **scope}
     )
+    # Postgres cannot store the NUL character, nor take it in a query.
+    arabic, other = search_terms(question.replace("\x00", " "))
     matching = await connection.scalars(
         _MATCHING,
         {
-            # Postgres cannot store the NUL character, nor take it in a query.
-            "question": question.replace("\x00", " "),
-            "configuration": SEARCH_CONFIGURATION,
+            "arabic": arabic,
+            "other": other,
+            "arabic_configuration": configurations.arabic,
+            "english_configuration": configurations.english,
             "limit": LEG_LIMIT,
             **scope,
         },

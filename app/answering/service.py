@@ -42,6 +42,7 @@ from app.answering.events import (
 from app.answering.prompt import ANSWER_SCHEMA, build_messages, build_retry
 from app.answering.refusal import refusal
 from app.ingestion.embedder import Embedder
+from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import Reranker
 from app.retrieval.service import Passage, retrieve
 
@@ -277,12 +278,14 @@ async def answer_question(
     reranker: Reranker,
     chat_model: BaseChatModel,
     threshold: float,
+    configurations: FullTextConfigurations,
 ) -> AsyncIterator[AnswerEvent]:
     """
     Answer one question from the corpus, as events of the stream contract.
 
     `threshold` is the re-ranker score at least one passage must reach for
-    the model to be asked at all.
+    the model to be asked at all. `configurations` are the full-text
+    configurations the settings name.
 
     Never raises for a failure of the database, the embedder, the re-ranker
     or the model: the failure is logged and the stream ends with an `error`
@@ -290,7 +293,9 @@ async def answer_question(
     """
     try:
         yield StatusEvent(step="searching")
-        passages = make_handles(await retrieve(session, embedder, reranker, question))
+        passages = make_handles(
+            await retrieve(session, embedder, reranker, question, configurations=configurations)
+        )
         # `retrieve` has ended its transaction, so the connection is back
         # in the pool and does not wait out the model.
         if not any(passage.score >= threshold for passage in passages.values()):
