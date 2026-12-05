@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Read|Edit|Write|Bash): keep agents out of the real
-# environment files, and leave .env.example open.
+# environment files.
 #
-# .env holds real secrets. .env.example holds none, and a change that adds a
-# setting has to edit it. A permission rule on ".env" turned out to block
-# both, and only for the file tools: a shell command could still read or
-# write .env. This hook covers the file tools and the shell, and tells the
-# two files apart.
+# .env holds real secrets. The permission rules in settings.json stop the
+# file tools from reading it, but not a shell command: a session once
+# created .env with a heredoc, unasked. This hook adds the shell, and
+# writing, to what the rules cover.
+#
+# It does not block .env.example, which holds no secrets and which a change
+# that adds a setting has to edit. A person's own Claude settings may still
+# refuse that file; this hook cannot change that.
 #
 # It is a guard against the ordinary case, not a sandbox: a command that
 # builds the name indirectly is not caught.
@@ -18,8 +21,8 @@ tool=$(jq -r '.tool_name // empty' <<<"$input")
 refuse() {
   {
     echo "$1 is an environment file with real secrets. Agents don't read,"
-    echo "write, list or copy it. Work from .env.example, which you may read"
-    echo "and edit, and ask the maintainer to change the real file."
+    echo "write, list or copy it. Work from .env.example, and ask the"
+    echo "maintainer to change the real file."
   } >&2
   # Exit 2 blocks the call and shows the agent the text above.
   exit 2
