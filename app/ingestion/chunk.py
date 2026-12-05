@@ -20,8 +20,9 @@ MAX_CHUNK_TOKENS = 400
 
 # Tokens are estimated from length, because counting them needs the
 # embedding model's tokenizer, and the chunks are shared by every model.
-# Four is a rule of thumb for English and has not been measured against a
-# tokenizer; see "Known costs and limits" in docs/features/ingestion.md.
+# Four holds for English (4.3 measured) and not for Arabic (3.1, and 1.2
+# with vowel marks); see "Known costs and limits" in
+# docs/features/ingestion.md.
 CHARACTERS_PER_TOKEN = 4
 
 MAX_CHUNK_CHARACTERS = MAX_CHUNK_TOKENS * CHARACTERS_PER_TOKEN

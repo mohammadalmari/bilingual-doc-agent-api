@@ -115,11 +115,20 @@ a page, the language of a chunk, the full-text search vector, and sheets.
 - **A chunk's offsets index the stored page text.** `chunk.text` must
   equal `page.text[start_offset:end_offset]`. Anything that rewrites
   `page.text` (normalisation, say) has to re-run `chunk`.
-- **The app never downloads the embedding model.** The app builds its
-  embedder with `download=False`; only the command may fetch weights. A
-  first question would otherwise start a download of 2.3 GB inside a
-  request. Without the weights a question ends in an `error` event and
-  the log says why.
+- **The app never downloads the embedding model, and loads it by folder,
+  not by name.** The app builds its embedder with `download=False`; only
+  the command may fetch weights. A first question would otherwise start a
+  download of 2.3 GB inside a request. Without the weights a question
+  ends in an `error` event, and the log names the model and the command
+  that fetches it.
+  The first version passed the model's name with `local_files_only=True`.
+  That is not enough: for weights stored as a `.bin`, transformers starts
+  a thread that asks the Hub for a converted copy whatever that flag
+  says, and a question made five requests to huggingface.co. Given the
+  snapshot's folder instead, it only reads files.
+- **The command sets `DISABLE_SAFETENSORS_CONVERSION`.** The same thread,
+  in the command, downloaded a second copy of BGE-M3 (`model.safetensors`,
+  2.2 GB, from a conversion pull request) that nothing here loads.
 - **The embedder blocks.** `embed` computes for as long as the model
   takes. Async code calls it through `asyncify`, never directly.
 - **A stage commits its own work.** The stages are called with a session
@@ -162,11 +171,16 @@ a page, the language of a chunk, the full-text search vector, and sheets.
 
 ## Known costs and limits
 
-- **Chunk size is an estimate.** A chunk is at most 1600 characters,
-  taken as 400 tokens at 4 characters each. The figure is a rule of thumb
-  for English and has not been measured against BGE-M3's tokenizer. Arabic
-  usually has fewer characters per token, so an Arabic chunk of 1600
-  characters may pass 400 tokens; measure before ingesting Arabic.
+- **Chunk size is an estimate that holds for English only.** A chunk is
+  at most 1600 characters, taken as 400 tokens at 4 characters each.
+  Counted with BGE-M3's tokenizer: the English fixture has 4.31
+  characters per token (its largest chunk, 1363 characters, is 313
+  tokens); 1600 characters of unvocalised Arabic sentences are 513
+  tokens (3.12 per token), and of fully vocalised Arabic 1295 tokens
+  (1.24). An Arabic chunk can therefore pass both the 400 aimed at and
+  the 512 the smaller embedding model reads, before the titles and
+  heading are added. Lower the figure, or count tokens, before ingesting
+  Arabic.
 - **Only the BGE-M3 embeddings have an index.** A search under any other
   model reads every embedding of that model. A second model needs its own
   partial index, in a migration.
@@ -180,7 +194,8 @@ a page, the language of a chunk, the full-text search vector, and sheets.
 - **Tables and images in a PDF are not read as such.** A table's cells
   come out as whatever text blocks PyMuPDF finds.
 - **The first `embed` downloads the model's weights** (about 2.3 GB for
-  BGE-M3) into the Hugging Face cache.
+  BGE-M3) into the Hugging Face cache. An interrupted download starts
+  again from nothing.
 
 ## Tests
 

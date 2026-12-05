@@ -7,6 +7,7 @@ in this process, so both work with no internet connection once the weights
 are on disk.
 """
 
+import os
 import threading
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Annotated, Protocol, cast
@@ -52,9 +53,28 @@ class SentenceTransformerEmbedder:
         with self._lock:
             if self._loaded is None:
                 # Imported here because importing torch is slow too.
+                from huggingface_hub import snapshot_download
+                from huggingface_hub.errors import LocalEntryNotFoundError
                 from sentence_transformers import SentenceTransformer
 
-                self._loaded = SentenceTransformer(self.model, local_files_only=not self._download)
+                if self._download:
+                    # Weights that come as a .bin make transformers fetch a
+                    # converted copy as well, in a thread: a second download
+                    # of the same size, which nothing here uses.
+                    os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "true")
+                    self._loaded = SentenceTransformer(self.model)
+                else:
+                    # By the folder the weights are in, not by name. Given a
+                    # name, transformers calls the Hub from that same thread
+                    # even with `local_files_only`. A folder it only reads.
+                    try:
+                        folder = snapshot_download(self.model, local_files_only=True)
+                    except LocalEntryNotFoundError as error:
+                        raise FileNotFoundError(
+                            f"The embedding model {self.model} is not on disk. Run "
+                            "`python -m app.ingestion embed` once to download it."
+                        ) from error
+                    self._loaded = SentenceTransformer(folder, local_files_only=True)
             return self._loaded
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:

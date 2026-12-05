@@ -131,9 +131,15 @@ model is Claude, through `langchain-anthropic`.
   1.8 has no setting for it.
 - **Anyone who can reach the route can ask**, and each question costs a
   model call. There is no login and no rate limit yet.
-- **The route has not been run against the real models** on this
-  machine; see the report of the ticket that added it. The tests script
-  the chat model.
+- **The route has not been run against Claude.** With the real embedding
+  model a question reaches `answering`; no key was set where the route
+  was built, so the call to the provider was never made. Whether
+  LangChain streams Claude's structured output as the growing JSON the
+  tests script is therefore unconfirmed.
+- **A missing key reads as a connection error in the log.** The client
+  refuses to send a request with an empty key and LangChain reports
+  "Connection to api.anthropic.com failed". The app warns at startup
+  that the key is not set, which is the line to look for.
 
 ## Tests
 

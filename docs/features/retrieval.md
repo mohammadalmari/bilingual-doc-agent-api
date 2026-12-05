@@ -53,8 +53,11 @@
   [ingestion](ingestion.md#known-costs-and-limits).
 - **Embedding the question blocks a worker thread** for as long as the
   model takes, once per question. It is not cached.
+- **The first question loads the model.** With BGE-M3 on an Apple-silicon
+  Mac the first `retrieve` took 12.6 s and the next four 28 to 206 ms,
+  against the six chunks of the fixture (one run of five questions, two
+  of them Arabic). The model is loaded on first use, not at startup.
 - **Not measured yet**: how long a search takes on a corpus of real size.
-  The fixture has six chunks.
 
 ## Tests
 

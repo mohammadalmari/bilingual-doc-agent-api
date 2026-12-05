@@ -64,7 +64,9 @@ async def test_a_question_does_not_download_an_embedding_model_that_is_not_on_di
     assert chat_model.prompts == []
 
 
-async def test_a_debug_app_starts_with_no_key_for_the_chat_model(settings: Settings) -> None:
+async def test_a_debug_app_starts_with_no_key_for_the_chat_model_and_says_so(
+    settings: Settings, _test_database: None, capsys: pytest.CaptureFixture[str]
+) -> None:
     """So that everything but answering can be worked on without one."""
     keyless = settings.model_copy(update={"anthropic_api_key": None})
     app = create_app(keyless)
@@ -73,6 +75,22 @@ async def test_a_debug_app_starts_with_no_key_for_the_chat_model(settings: Setti
         model = app.state.chat_model
 
     assert isinstance(model, ChatAnthropic)
+    # Read from the console, where a developer would see it: building an app
+    # sets logging up again, which takes pytest's own log capture off.
+    # Without the warning, the first sign is a question failing with what
+    # reads as a connection error.
+    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().out
+
+
+async def test_an_app_with_a_key_does_not_warn_about_one(
+    settings: Settings, _test_database: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = create_app(settings)
+
+    async with LifespanManager(app):
+        pass
+
+    assert "ANTHROPIC_API_KEY" not in capsys.readouterr().out
 
 
 async def test_the_chat_model_is_the_hosted_one_the_settings_name(app: FastAPI) -> None:

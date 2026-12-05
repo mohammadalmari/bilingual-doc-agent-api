@@ -109,7 +109,7 @@ are pinned, and production-mode log files go to a temporary folder.
 ## The coverage minimum
 
 `.coveragerc` counts branches as well as lines and fails the run below 90%.
-The total was 97.98% when it was set, with 20 tests, and 98.23% with 108.
+The total was 97.98% when it was set, with 20 tests, and 97.80% with 109.
 Coverage shows what no test reaches; it does not show that a reached line
 is checked.
 
