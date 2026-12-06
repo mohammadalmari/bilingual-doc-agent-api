@@ -1,0 +1,24 @@
+<!--
+  Generated from manifest.toml by `uv run python -m app.ingestion sources`.
+  Do not edit by hand: edit the manifest and run that command.
+-->
+
+# Sources
+
+The 10 documents the corpus is built from, with where
+each was published and the licence it is used under. A document is
+answerable only if it also passes its extraction grade. The full
+checksum of each file is in the manifest.
+
+| Id | Title | Kind | Publisher | Published | Licence | SHA-256 |
+| -- | ----- | ---- | --------- | --------- | ------- | ------- |
+| `wb-climate-risks-firms-menaap-overview-2026-ar` | [Competing in the Face of Climate Risks: Evidence from Firms and Policy Priorities in MENAAP – Executive Summary (Arabic)](https://openknowledge.worldbank.org/server/api/core/bitstreams/77fc3630-1e9c-41c1-91f2-7cacd71bf07b/content)<br>التنافس في مواجهة مخاطر تغير المناخ: شواهد من الشركات وأولويات السياسات في منطقة الشرق الأوسط وشمال أفريقيا وأفغانستان وباكستان – ملخص تنفيذي | pdf | World Bank | 2026-06-15 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/45042) | `bac7018c5704` |
+| `wb-food-security-jobs-overview-2026-ar` | [Building Food Security, Creating Jobs: Policy Pathways for the Region – Executive Summary (Arabic)](https://openknowledge.worldbank.org/server/api/core/bitstreams/6f909de7-ff8a-43f0-b9da-030dd76d9ada/content)<br>تعزيز الأمن الغذائي وخلق فرص العمل: مسارات السياسات للمنطقة – ملخص تنفيذي | pdf | World Bank | 2026-06-29 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/45029) | `b18eb65f7aac` |
+| `wb-food-security-jobs-overview-2026-en` | [Building Food Security, Creating Jobs: Policy Pathways for the Region – Executive Summary](https://openknowledge.worldbank.org/server/api/core/bitstreams/b686df6a-2eb3-4000-a943-29718623550d/content)<br>تعزيز الأمن الغذائي وخلق فرص العمل: مسارات السياسات للمنطقة – ملخص تنفيذي (بالإنجليزية) | pdf | World Bank | 2026-06-29 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/45029) | `5e7f1242c1d0` |
+| `wb-mena-energy-indicators-2017` | [July 2017 Energy Indicators MENA](https://datacatalogfiles.worldbank.org/ddh-published-v2/0042286/1/DR0052911/pa-retp-indicators.xlsx)<br>مؤشرات الطاقة في منطقة الشرق الأوسط وشمال أفريقيا (يوليو 2017) | spreadsheet | World Bank | 2018-11-14 | [CC BY 4.0](https://datacatalog.worldbank.org/search/dataset/0042286/mena-energy-indicators) | `11d814c0b8d2` |
+| `wb-wbl-2026-executive-summary-ar` | [Women, Business and the Law 2026: Benchmarking Laws for Jobs and Inclusive Growth – Executive Summary (Arabic)](https://openknowledge.worldbank.org/server/api/core/bitstreams/4e0e63bc-982f-4fe8-92d1-fa1c2a82b3e3/content)<br>المرأة وأنشطة الأعمال والقانون 2026: تقييم التشريعات لفرص عمل أفضل ونمو أشمل – ملخص تنفيذي | pdf | World Bank | 2026-02-24 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/44315) | `3fbf3b62e7ed` |
+| `wb-wbl-2026-executive-summary-en` | [Women, Business and the Law 2026: Benchmarking Laws for Jobs and Inclusive Growth – Executive Summary](https://openknowledge.worldbank.org/server/api/core/bitstreams/3c654cc7-b1ed-40c5-acc0-9ef770b36bff/content)<br>المرأة وأنشطة الأعمال والقانون 2026: تقييم التشريعات لفرص عمل أفضل ونمو أشمل – ملخص تنفيذي (بالإنجليزية) | pdf | World Bank | 2026-02-24 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/44315) | `9b7eb416650c` |
+| `wb-wdr-2023-overview-ar` | [World Development Report 2023: Migrants, Refugees, and Societies – Overview (Arabic)](https://openknowledge.worldbank.org/server/api/core/bitstreams/e39a1dce-6085-4fa0-a955-fb043797a34f/content)<br>تقرير عن التنمية في العالم 2023: المهاجرون واللاجئون والمجتمعات – عرض عام | pdf | World Bank | 2023-04-25 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/39696) | `c37757f13730` |
+| `wb-wdr-2023-overview-en` | [World Development Report 2023: Migrants, Refugees, and Societies – Overview](https://openknowledge.worldbank.org/server/api/core/bitstreams/e19fc2fe-dbf0-47b8-9a69-60114c591c66/content)<br>تقرير عن التنمية في العالم 2023: المهاجرون واللاجئون والمجتمعات – عرض عام (بالإنجليزية) | pdf | World Bank | 2023-04-25 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/39696) | `79d2613cf6dd` |
+| `wb-wdr-2026-overview-ar` | [World Development Report 2026: The Promise of Artificial Intelligence – Overview (Arabic)](https://openknowledge.worldbank.org/server/api/core/bitstreams/6c1310b3-4eab-441d-86b0-92eb9025cae3/content)<br>تقرير عن التنمية في العالم 2026: وعد الذكاء الاصطناعي – عرض عام | pdf | World Bank | 2026-08-04 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/45296) | `009ad3b7601a` |
+| `wb-wdr-2026-overview-en` | [World Development Report 2026: The Promise of Artificial Intelligence – Overview](https://openknowledge.worldbank.org/server/api/core/bitstreams/2caf7522-b4b1-4733-b086-3e5ae801ba4d/content)<br>تقرير عن التنمية في العالم 2026: وعد الذكاء الاصطناعي – عرض عام (بالإنجليزية) | pdf | World Bank | 2026-08-04 | [CC BY 3.0 IGO](https://hdl.handle.net/10986/45296) | `e3564ae7179b` |

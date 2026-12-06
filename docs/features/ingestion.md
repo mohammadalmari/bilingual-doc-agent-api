@@ -1,11 +1,16 @@
 # Ingestion
 
-`app/ingestion/`: reading a PDF into documents, pages, chunks and
-embeddings, in three stages that each run on their own, and keeping
-documents whose text extracts badly out of the corpus (ADR 8).
+`app/ingestion/`: the sources manifest and the documents it lists,
+downloaded and checked, graded, and read into documents, pages, chunks and
+embeddings in three stages that each run on their own, keeping documents
+whose text extracts badly out of the corpus (ADR 8).
 
 ## What it owns
 
+- The sources manifest, `sources/manifest.toml`, and the sources list
+  generated from it, `sources/SOURCES.md`.
+- The downloaded documents, in `data/raw/` (`FASTAPI_SOURCES_DIR`), which
+  version control ignores.
 - The tables `document`, `page`, `chunk` and `embedding`. Only ingestion
   writes them.
 - The ingestion command, `python -m app.ingestion`. It has no routes:
@@ -19,6 +24,9 @@ documents whose text extracts badly out of the corpus (ADR 8).
 | Module | Holds |
 | ------ | ----- |
 | `models.py` | The four tables |
+| `manifest.py` | The sources manifest: reading and checking it, and the sources list made from it |
+| `download.py` | The download step: each document from the mirror or its origin, kept only if its checksum is the manifest's |
+| `corpus.py` | The manifest's documents graded (the grader report) and ingested, and a spreadsheet registered |
 | `extract.py` | Stage one: a PDF into a document row and a row per page, each page graded |
 | `grade.py` | The extraction grade of a page: `grade_page`, a pure function |
 | `text.py` | Text as search sees it: `normalise`, `split_scripts`, `chunk_language`, `FullTextConfigurations`. Retrieval uses the same ones |
@@ -30,7 +38,76 @@ documents whose text extracts badly out of the corpus (ADR 8).
 There is no `router.py` or `service.py`: the stages are the service, and
 the command is their only caller.
 
+## The sources manifest
+
+Every document the corpus may hold is listed in `sources/manifest.toml`,
+one `[[document]]` table each:
+
+```toml
+[[document]]
+id = "wb-jordan-economic-monitor-2024"   # stable for good: citations and eval items use it
+kind = "pdf"                             # or "spreadsheet"
+title_en = "..."
+title_ar = "..."
+publisher = "World Bank"
+publication_date = 2024-06-01            # Gregorian, a TOML date
+origin_url = "https://..."
+sha256 = "..."                           # of the file, lower-case hex
+licence = "CC BY 3.0 IGO"
+licence_url = "https://..."
+```
+
+Every field is required, and the manifest is refused whole, before
+anything is fetched or stored, if one is missing or cannot be right: an id
+that is not lower-case words and digits joined by hyphens, an address that
+is not `https://`, a checksum that is not 64 hex digits, a date before 1900
+(a Hijri date written as Gregorian), a misspelt field, an id listed twice.
+
+The sources list, `sources/SOURCES.md`, is made from the manifest by
+`python -m app.ingestion sources` and is never edited by hand.
+`sources --check` says whether it is current, and a test fails when it is
+not.
+
+Adding a document: list it with its checksum (`shasum -a 256 file`), run
+`download`, then `grade`. If it passes, `ingest --document ID` and
+`sources`. If it fails, take it out of the manifest: the corpus is chosen
+from documents that pass (ADR 8).
+
 ## The command
+
+The documents of the manifest, in the order they are worked on:
+
+```bash
+uv run python -m app.ingestion download   # fetch each, check its checksum
+uv run python -m app.ingestion grade      # the grader report; stores nothing
+uv run python -m app.ingestion ingest     # extract, chunk and embed each
+uv run python -m app.ingestion sources    # write sources/SOURCES.md
+```
+
+`download`, `grade` and `ingest` take `--document ID` to work on one.
+
+- `download` fetches each document from the mirror
+  (`FASTAPI_SOURCES_MIRROR`, an `https://` address or a folder, laid out
+  as `<id>.pdf` and `<id>.xlsx`) when one is set and has it, and otherwise
+  from its origin. A file already in the folder with the right checksum is
+  not fetched again. A file whose checksum is not the manifest's is not
+  kept, and the command ends with status 1 and `CHECKSUM MISMATCH` on
+  standard error, after trying the other documents. So does a document no
+  source has.
+- `grade` prints a line per document, `pass (24 pages)` or `FAIL (24
+  pages): page 1 is scanned: ...` with every failing page and why, then
+  how many pass. A PDF that cannot be opened fails as `not a readable
+  PDF`. It reads the files only: nothing is stored.
+- `ingest` puts each PDF through `extract`, `chunk` and `embed` with the
+  details the manifest gives, and registers each spreadsheet. It checks
+  every file's checksum first and stores nothing if one is missing or
+  changed. Its last line says how many embeddings it made and on which
+  device (`812 embeddings, on mps:0`).
+
+`grade` and `ingest` refuse a file that is missing or changed since it was
+downloaded, and say to run `download`.
+
+One stage at a time, for any PDF:
 
 ```bash
 uv run python -m app.ingestion extract report.pdf --id report-2023 --title-en "Annual Report 2023"
@@ -60,7 +137,8 @@ port-2021: excluded from the corpus (page 2 unexpected script, page 3 reversed, 
 either, run `chunk` and `embed` again: until then questions are parsed one
 way and chunks were indexed another.
 
-What running a stage again does:
+What running a stage again does (`ingest` runs all three for its
+documents, so the same holds for it):
 
 | Stage | Reads | Running it again |
 | ----- | ----- | ---------------- |
@@ -129,7 +207,9 @@ Indexes:
   be neighbours in one graph (ADR 4).
 
 Sheets, which the spec's data model has, are not here yet: they are left
-to the ticket that first uses them.
+to the ticket that first uses them. A spreadsheet in the manifest is
+**registered**: a `document` row of kind `spreadsheet` with its details
+and no pages, so nothing of it is searched yet.
 
 ## Normalisation
 
@@ -172,6 +252,27 @@ pages are stored with their grades, so what failed can be looked up, but
 `chunk` makes no chunks of it, and so nothing can find it.
 
 ## Rules that are easy to break
+
+- **A document's id is the manifest's id, and ingesting it again keeps
+  it.** `extract` and `register` update the row in place and replace its
+  pages, so citations and eval items still point at it; other documents
+  are not read or written.
+- **The publication date comes from the manifest**, never from the
+  document. It is what retrieval's date range filters on.
+- **Only a verified file is read.** `grade` and `ingest` hash the file
+  against the manifest before reading it; `download` writes to a
+  `.part` file beside the final name and renames it into place only once
+  its checksum is right, so the folder never holds an unverified file.
+- **The sources list is generated.** Edit the manifest and run `sources`.
+- **Every request `download` sends, redirects included, is checked before
+  it goes**: `https` only, and never to `localhost` or an address that is
+  not public (`_check_hop`). Origins redirect, so redirects are followed,
+  at most five; a publisher's server must not be able to send this
+  machine to its own network or the cloud metadata service. The checksum
+  would stop a swapped file, not the request.
+- **A download has 15 minutes in all**, besides 60 seconds for each
+  connect and read: a server that sends a byte a minute never trips the
+  second.
 
 - **A chunk never leaves its page.** `split_page` is given one page's text
   and nothing else, so it cannot. A chunk across two pages would have no
@@ -219,6 +320,21 @@ pages are stored with their grades, so what failed can be looked up, but
 
 ## Key decisions
 
+- **The manifest is TOML.** It is written by hand, holds Arabic titles
+  and has dates: TOML has a date type and comments, and Python reads it
+  without a dependency. JSON has neither comments nor dates; YAML needs a
+  library and reads `2024-03-01` and `no` in ways that surprise.
+- **The mirror is tried before the origin, and a mismatch is not retried
+  elsewhere.** The mirror exists for when an origin stops working, and is
+  ours, so it is read first. A file that does not match means something
+  changed that a person must look at; quietly taking the other source's
+  copy would hide it.
+- **A failing document is still ingested, and stays out of the corpus by
+  having no chunks**, as `extract` has always done: its pages can be
+  looked up. `grade` is how to find out before ingesting.
+- **The licence is in the manifest and the sources list, not the
+  database.** Nothing that answers needs it.
+
 - **Documents that extract badly are excluded, not repaired.** ADR 8.
 - **Arabic words are indexed under the Arabic configuration and every
   other word under the English one, whatever the chunk's language.** The
@@ -235,8 +351,11 @@ pages are stored with their grades, so what failed can be looked up, but
   compared with `arabic` by setting it and running `chunk` again.
 - **The grade reads the text, not the fonts.** A missing Unicode mapping
   or text in visual order shows in what comes out, whatever the cause.
-  The thresholds (20 letters, 97%, three reversed words) are not tuned on
-  the corpus yet; ticket 07 runs the grader over candidate documents.
+  The thresholds (20 letters, 97%, three reversed words) are not tuned.
+  Of the World Bank Arabic PDFs tried for the first corpus, the grader
+  failed 12 (unexpected script, reversed pages, a scanned page) and
+  passed 9; see "Known costs and limits" for what it passes that is
+  still wrong.
 - **A chunk's size is estimated in tokens from its characters, by
   script.** Counting tokens needs the embedding model's tokenizer, and
   chunks are shared by every model. Measured with BGE-M3's tokenizer
@@ -277,6 +396,41 @@ pages are stored with their grades, so what failed can be looked up, but
 
 ## Known costs and limits
 
+- **The grade passes Arabic whose lam-alef comes out reversed.** In every
+  Arabic PDF of the first corpus the ligature lam-alef is read as alef
+  then lam: "خلال" as "خالل", "إصلاح" as "إصالح". In the WDR 2026
+  overview "خالل" appears 48 times and "خلال" once; in the Women,
+  Business and the Law summary, 14 times and never. PyMuPDF's own
+  `get_text` gives the same with or without ligatures preserved, so it is
+  the PDFs' font mapping. Full-text search misses those words; the
+  embedding model and the chat model read through it, and the five
+  Arabic documents answered their test questions with the right page.
+  Failing such documents would leave no Arabic World Bank PDF in the
+  corpus; repairing the text is what ADR 8 rules out. Left for a
+  decision.
+- **Running headers can pass reversed.** The WDR 2024 Arabic overview
+  has its header reversed on 13 pages; the body reads well, so the
+  reversed-word count stays under it. It was left out of the corpus for
+  that reason, by eye, not by the grader.
+
+- **A document taken out of the manifest is not taken out of the
+  database.** `ingest` only adds and replaces. Delete its row by hand
+  (its pages, chunks and embeddings go with it).
+- **The mirror is read without credentials.** A private mirror is a
+  folder on this machine (a mounted share, a synced bucket) or an address
+  that needs none.
+- **Some publishers' servers refuse or slow scripted downloads.** The
+  mirror is the way round that.
+- **A host name is not resolved before it is fetched**, so a public name
+  that resolves to a private address is not caught; only addresses
+  written as such are, in any form the resolver reads (`127.1`,
+  `2130706433`, `0x7f000001`). The origins are the manifest's, which a person
+  wrote.
+- **A file served differently on every request cannot be listed.** The
+  Qatar open-data portal builds its spreadsheet exports on request, and
+  two downloads gave two checksums; the World Bank's static file was
+  taken instead.
+
 - **Chunk size is an estimate.** On the samples it was fitted to it
   overcounts: plain Arabic by about 11%, vocalised Arabic by about 6%,
   English by about 4%. Text unlike them (tables of figures, other
@@ -290,8 +444,9 @@ pages are stored with their grades, so what failed can be looked up, but
   after it; a number with punctuation against it can come back reversed
   ("2021،" read as "1202"). The words themselves are right, so search
   finds them, but the stored text of such a line reads out of order, and
-  the grade does not see it. Found while making the fixture; not yet
-  measured on real government PDFs (ticket 07).
+  the grade does not see it. Every Arabic PDF of the first corpus has
+  such lines: "32% من الشركات" comes out with the figure at the end of
+  the clause.
 - **A page that is only a picture fails as scanned**, a full-page chart
   or photograph too, and takes its document out of the corpus.
 - **The migration that added the grade graded stored pages from their
@@ -304,10 +459,10 @@ pages are stored with their grades, so what failed can be looked up, but
   pictures; one with pages that have neither text nor pictures is empty,
   passes, and has no chunks.
 - **An encrypted PDF fails** with PyMuPDF's error, and nothing is stored.
-- **No limit on a PDF's size or page count.** The file is read whole into
-  memory and its pages are written in one transaction. The file is one a
-  person chose; a limit belongs with the step that downloads files from
-  their origin.
+- **`download` refuses a file over 200 MB; nothing else limits a PDF's
+  size or page count.** `extract` reads the file whole into memory and
+  writes its pages in one transaction. The files are ones the manifest
+  pins by checksum, which a person chose.
 - **Tables and images in a PDF are not read as such.** A table's cells
   come out as whatever text blocks PyMuPDF finds.
 - **The first `embed` downloads the model's weights** (about 2.3 GB for
@@ -339,6 +494,14 @@ Each script wrote its files and says what is on which page.
 - `test_command.py` runs `main()` with the arguments a person would type,
   the report of an excluded document included, and checks that `chunk`
   uses the configurations the settings name.
+- `test_manifest.py`, unit tests of the manifest (each field it must have,
+  each value it refuses) and the sources list, and a check that the
+  committed `SOURCES.md` is the one the committed manifest generates.
+- `test_sources.py` runs `download`, `grade`, `ingest` and `sources` from
+  a manifest of the fixture PDFs, with the internet replaced by an
+  `httpx.MockTransport` that serves them: a checksum mismatch, a mirror
+  folder and a mirror address, the grader report, re-ingesting one
+  document beside another, the date filter, a spreadsheet registered.
 
 The embedding model is replaced by a deterministic one
 (`HashingEmbedder` in `tests/helpers.py`). No test loads the real model.

@@ -26,6 +26,11 @@ class Embedder(Protocol):
         """The name embeddings are stored under."""
         ...
 
+    @property
+    def device(self) -> str | None:
+        """What the model runs on (`mps`, `cuda`, `cpu`), once it has run; else None."""
+        ...
+
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """
         One unit-length vector per text, in order. Blocking, and slow: call
@@ -76,6 +81,13 @@ class SentenceTransformerEmbedder:
                         ) from error
                     self._loaded = SentenceTransformer(folder, local_files_only=True)
             return self._loaded
+
+    @property
+    def device(self) -> str | None:
+        # sentence-transformers picks the GPU when there is one: CUDA, or
+        # Metal (`mps`) on a Mac when the process runs natively, not in a
+        # container. Reported so that a run on the CPU is noticed.
+        return None if self._loaded is None else str(self._loaded.device)
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         vectors = self._load().encode(

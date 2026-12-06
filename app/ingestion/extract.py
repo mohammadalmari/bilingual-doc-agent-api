@@ -164,6 +164,8 @@ async def extract(session: AsyncSession, path: Path, details: DocumentDetails) -
     if document is None:
         document = Document(id=details.id, kind=PDF, checksum=extracted.checksum)
         session.add(document)
+    # A document once registered as a spreadsheet by mistake becomes a PDF.
+    document.kind = PDF
     document.title_en = details.title_en
     document.title_ar = details.title_ar
     document.publisher = details.publisher

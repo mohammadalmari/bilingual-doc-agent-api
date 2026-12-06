@@ -44,7 +44,8 @@
    cut to eight passages, and each passage carries its score.
 
 Both legs take the same two optional filters: `document_ids`, and a
-`date_range` on the document's publication date.
+`date_range` on the document's publication date, which ingestion takes
+from the sources manifest.
 
 The re-ranker's weights are fetched once, by a person:
 

@@ -1,0 +1,137 @@
+# The sources manifest: every document the corpus may hold.
+#
+# Edited by hand. After a change, run `uv run python -m app.ingestion sources`
+# to regenerate SOURCES.md beside this file, which is never edited by hand.
+# A document listed here is in the corpus only once it passes its
+# extraction grade (`python -m app.ingestion grade`). See
+# docs/features/ingestion.md.
+#
+# Every field is required. `publication_date` is Gregorian. For the World
+# Bank documents it is the item's issue date in the Open Knowledge
+# Repository, which is the English edition's; the Arabic edition is filed
+# under the same item. A title in parentheses, "(Arabic)" or
+# "(بالإنجليزية)", names the language of an edition whose title is
+# otherwise the same in both.
+
+[[document]]
+id = "wb-wdr-2026-overview-ar"
+kind = "pdf"
+title_en = "World Development Report 2026: The Promise of Artificial Intelligence – Overview (Arabic)"
+title_ar = "تقرير عن التنمية في العالم 2026: وعد الذكاء الاصطناعي – عرض عام"
+publisher = "World Bank"
+publication_date = 2026-08-04
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/6c1310b3-4eab-441d-86b0-92eb9025cae3/content"
+sha256 = "009ad3b7601a53b1ac70066585a8f3ad2c3fee6ac043cbbbe7627cd522eca1e5"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/45296"
+
+[[document]]
+id = "wb-wdr-2026-overview-en"
+kind = "pdf"
+title_en = "World Development Report 2026: The Promise of Artificial Intelligence – Overview"
+title_ar = "تقرير عن التنمية في العالم 2026: وعد الذكاء الاصطناعي – عرض عام (بالإنجليزية)"
+publisher = "World Bank"
+publication_date = 2026-08-04
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/2caf7522-b4b1-4733-b086-3e5ae801ba4d/content"
+sha256 = "e3564ae7179b3e26ef42661d4f9c05d14d7b1422661ae684643224e64d260e58"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/45296"
+
+[[document]]
+id = "wb-wbl-2026-executive-summary-ar"
+kind = "pdf"
+title_en = "Women, Business and the Law 2026: Benchmarking Laws for Jobs and Inclusive Growth – Executive Summary (Arabic)"
+title_ar = "المرأة وأنشطة الأعمال والقانون 2026: تقييم التشريعات لفرص عمل أفضل ونمو أشمل – ملخص تنفيذي"
+publisher = "World Bank"
+publication_date = 2026-02-24
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/4e0e63bc-982f-4fe8-92d1-fa1c2a82b3e3/content"
+sha256 = "3fbf3b62e7ed065929632e2f45cbc077b2e7609246f291645889a53a994ced71"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/44315"
+
+[[document]]
+id = "wb-wbl-2026-executive-summary-en"
+kind = "pdf"
+title_en = "Women, Business and the Law 2026: Benchmarking Laws for Jobs and Inclusive Growth – Executive Summary"
+title_ar = "المرأة وأنشطة الأعمال والقانون 2026: تقييم التشريعات لفرص عمل أفضل ونمو أشمل – ملخص تنفيذي (بالإنجليزية)"
+publisher = "World Bank"
+publication_date = 2026-02-24
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/3c654cc7-b1ed-40c5-acc0-9ef770b36bff/content"
+sha256 = "9b7eb416650c4b8c0f2de288e27ae8e9f5e7fe4b6c8280492c3d89fa99b0e9a8"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/44315"
+
+[[document]]
+id = "wb-food-security-jobs-overview-2026-ar"
+kind = "pdf"
+title_en = "Building Food Security, Creating Jobs: Policy Pathways for the Region – Executive Summary (Arabic)"
+title_ar = "تعزيز الأمن الغذائي وخلق فرص العمل: مسارات السياسات للمنطقة – ملخص تنفيذي"
+publisher = "World Bank"
+publication_date = 2026-06-29
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/6f909de7-ff8a-43f0-b9da-030dd76d9ada/content"
+sha256 = "b18eb65f7aac75c76d348da927d1c67f885ff8cfc5c620737e8e9bceb7e357a1"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/45029"
+
+[[document]]
+id = "wb-food-security-jobs-overview-2026-en"
+kind = "pdf"
+title_en = "Building Food Security, Creating Jobs: Policy Pathways for the Region – Executive Summary"
+title_ar = "تعزيز الأمن الغذائي وخلق فرص العمل: مسارات السياسات للمنطقة – ملخص تنفيذي (بالإنجليزية)"
+publisher = "World Bank"
+publication_date = 2026-06-29
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/b686df6a-2eb3-4000-a943-29718623550d/content"
+sha256 = "5e7f1242c1d0d8e1dee329a888fe97b3431bf6138334a4a7fc19e5da717811c6"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/45029"
+
+[[document]]
+id = "wb-climate-risks-firms-menaap-overview-2026-ar"
+kind = "pdf"
+title_en = "Competing in the Face of Climate Risks: Evidence from Firms and Policy Priorities in MENAAP – Executive Summary (Arabic)"
+title_ar = "التنافس في مواجهة مخاطر تغير المناخ: شواهد من الشركات وأولويات السياسات في منطقة الشرق الأوسط وشمال أفريقيا وأفغانستان وباكستان – ملخص تنفيذي"
+publisher = "World Bank"
+publication_date = 2026-06-15
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/77fc3630-1e9c-41c1-91f2-7cacd71bf07b/content"
+sha256 = "bac7018c5704a8df5c88708489d7ae00d65e47a3b4341c2f9c0ec3b596c1c656"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/45042"
+
+[[document]]
+id = "wb-wdr-2023-overview-ar"
+kind = "pdf"
+title_en = "World Development Report 2023: Migrants, Refugees, and Societies – Overview (Arabic)"
+title_ar = "تقرير عن التنمية في العالم 2023: المهاجرون واللاجئون والمجتمعات – عرض عام"
+publisher = "World Bank"
+publication_date = 2023-04-25
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/e39a1dce-6085-4fa0-a955-fb043797a34f/content"
+sha256 = "c37757f13730803c99b1ee880fb120c6dfc83d3355ece1e448b70cf2ca69d378"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/39696"
+
+[[document]]
+id = "wb-wdr-2023-overview-en"
+kind = "pdf"
+title_en = "World Development Report 2023: Migrants, Refugees, and Societies – Overview"
+title_ar = "تقرير عن التنمية في العالم 2023: المهاجرون واللاجئون والمجتمعات – عرض عام (بالإنجليزية)"
+publisher = "World Bank"
+publication_date = 2023-04-25
+origin_url = "https://openknowledge.worldbank.org/server/api/core/bitstreams/e19fc2fe-dbf0-47b8-9a69-60114c591c66/content"
+sha256 = "79d2613cf6ddb3204712d382d4fb8a23110aebdcd79b4ea8b69e936ba3234bf4"
+licence = "CC BY 3.0 IGO"
+licence_url = "https://hdl.handle.net/10986/39696"
+
+# A spreadsheet is only registered for now: its tables are read by a later
+# ticket. The Arabic title is a translation; the file has none. The date is
+# the file's last update in the Data Catalog; the data is of July 2017.
+[[document]]
+id = "wb-mena-energy-indicators-2017"
+kind = "spreadsheet"
+title_en = "July 2017 Energy Indicators MENA"
+title_ar = "مؤشرات الطاقة في منطقة الشرق الأوسط وشمال أفريقيا (يوليو 2017)"
+publisher = "World Bank"
+publication_date = 2018-11-14
+origin_url = "https://datacatalogfiles.worldbank.org/ddh-published-v2/0042286/1/DR0052911/pa-retp-indicators.xlsx"
+sha256 = "11d814c0b8d2450c7e199b8d6e948cedfc047d86fce55984ca4b6fd6f1aceea8"
+licence = "CC BY 4.0"
+licence_url = "https://datacatalog.worldbank.org/search/dataset/0042286/mena-energy-indicators"
