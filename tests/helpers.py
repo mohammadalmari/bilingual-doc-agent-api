@@ -71,6 +71,8 @@ class HashingEmbedder:
     def __init__(self, model: str = "test/hashing-embedder") -> None:
         self.model = model
         self.calls = 0
+        # A real model says what it ran on; this one says nothing.
+        self.device: str | None = None
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         self.calls += 1

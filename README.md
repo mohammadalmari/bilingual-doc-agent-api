@@ -40,8 +40,25 @@ image is one; point `DATABASE_URL` at it. Installed is not enabled: run
 `CREATE EXTENSION vector` once in that database, before the migrations
 (see [docs/concepts/database.md](docs/concepts/database.md)).
 
-A question needs something to answer from. Put a PDF in, one stage at a
-time (see [docs/features/ingestion.md](docs/features/ingestion.md)):
+A question needs something to answer from. The corpus is listed in the
+sources manifest, `sources/manifest.toml`, and the documents themselves
+are downloaded, never committed (see
+[sources/SOURCES.md](sources/SOURCES.md) for what they are and their
+licences, and [docs/features/ingestion.md](docs/features/ingestion.md)):
+
+```bash
+uv run python -m app.ingestion download   # fetch each, and check its checksum
+uv run python -m app.ingestion grade      # which would be in the corpus, and why not
+uv run python -m app.ingestion ingest     # read, chunk and embed them
+```
+
+`download` fails, saying which document, when a file is not the one the
+manifest lists. When an origin address stops working, point
+`FASTAPI_SOURCES_MIRROR` at a copy. On macOS, run `ingest` natively, not
+in a container: the embedding model then runs on the GPU, and the last
+line of the output says so (`on mps:0`).
+
+Any other PDF can be put in one stage at a time:
 
 ```bash
 uv run python -m app.ingestion extract report.pdf --id report-2023 --title-en "Annual Report 2023"
@@ -51,7 +68,7 @@ uv run python -m app.ingestion embed
 
 Arabic and English PDFs both work. A PDF with a page whose text comes out
 garbled, reversed or as a picture is kept out of the corpus whole, and
-`extract` says which page and why.
+`grade` and `extract` say which page and why.
 
 The first `embed` downloads the embedding model, BGE-M3, about 2.3 GB,
 into the Hugging Face cache. The re-ranker, `bge-reranker-v2-m3`, is about
@@ -108,6 +125,7 @@ uv run ty check            # type check
 uv run pytest              # tests; add --cov for coverage and its minimum
 uv run alembic upgrade head  # apply the migrations to the database .env names
 uv run alembic check         # do the models and that database agree?
+uv run python -m app.ingestion sources  # regenerate sources/SOURCES.md after editing the manifest
 ```
 
 The tests need a Postgres with pgvector too: `TEST_DATABASE_URL`, or

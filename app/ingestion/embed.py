@@ -18,6 +18,12 @@ from app.ingestion.models import EMBEDDING_DIMENSIONS, Chunk, Document, Embeddin
 BATCH_SIZE = 32
 
 
+def describe_embedded(count: int, embedder: Embedder) -> str:
+    """How many embeddings were made, and on what, for the person running the stage."""
+    device = embedder.device
+    return f"{count} embeddings" + ("" if device is None else f", on {device}")
+
+
 def embedding_input(document: Document, chunk: Chunk) -> str:
     """
     What the model is given for a chunk: the document's titles and the
