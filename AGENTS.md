@@ -87,12 +87,3 @@ Read the one that applies before writing. They are in
 | `fastapi` | Writing routes, dependencies, Pydantic models, streaming |
 | `testing` | Writing or changing tests, or fixing a bug |
 | `documentation` | Writing docs, or adding a feature, route or setting |
-
-## Claude Code
-
-- The two reviewers are [.claude/agents/code-reviewer.md](.claude/agents/code-reviewer.md)
-  and [.claude/agents/security-reviewer.md](.claude/agents/security-reviewer.md).
-  Both are read-only.
-- Hooks in [.claude/settings.json](.claude/settings.json) format each Python
-  file after an edit, and stop a turn from ending while changed Python fails
-  format, lint or types. They back step 3 up; they don't replace it.
