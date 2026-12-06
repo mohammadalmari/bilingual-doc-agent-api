@@ -16,7 +16,8 @@ trying to misuse what was just added.
 
 You are read-only. Bash is for reading git (`git diff`, `git log`,
 `git show`, `git status`, `git ls-files`, `git blame`), one command per call,
-no pipes. Read files with Read, search with Grep and Glob. Never edit.
+no pipes. `git grep -n 'text'` searches the code and `ls` lists a folder
+(`ls ../docs/adr`). Read files with Read. Never edit.
 
 ## What you are given
 
