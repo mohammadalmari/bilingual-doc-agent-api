@@ -6,7 +6,7 @@ argument-hint: "[ticket number or path]"
 
 # Implementing a change
 
-Seven steps, in this order. Each one ends with something you can show: a
+Eight steps, in this order. Each one ends with something you can show: a
 list, a command's output, a report. Don't start a step until the one before
 it has that.
 
@@ -100,6 +100,9 @@ Follow the `testing` skill. In short:
 - See each new test fail once: break the behaviour, watch it go red,
   restore it.
 - `uv run pytest --cov` passes, and so does step 3 again.
+- A test that failed once is a failing test. Find out why before going on;
+  never report it as flaky. One that depends on timing is fixed to wait for
+  the thing it needs.
 
 ## 6. Review
 
@@ -112,6 +115,8 @@ time:
 Give each one the ticket's path and what to compare against (`main`, or
 "uncommitted"). Nothing else: not what you built, not why, not what you are
 unsure of. A reviewer told the author's reasoning tends to agree with it.
+The one exception is a decision the maintainer made that the ticket does
+not record: pass it on in the maintainer's words, as part of the ticket.
 
 Their definitions are `.claude/agents/code-reviewer.md` and
 `.claude/agents/security-reviewer.md`. An agent without subagents starts a
@@ -125,8 +130,17 @@ Then, for each finding:
 4. Not real, or not worth doing: say why, in one line. Don't fix what isn't
    broken to make a reviewer happy.
 
-Repeat steps 3 and 5. If the fixes changed how the feature works, review
-once more; otherwise don't.
+After the fixes:
+
+- Repeat steps 3 and 5 in full.
+- A fix that changed code that runs, not only a test or a page of docs:
+  do step 4 again for what it touched.
+- The fixes changed how the feature works: review once more, and only once.
+  What a second round of fixes changes goes unreviewed; say so in the
+  report.
+
+The same holds for a fix made after the commit, such as a failure in CI:
+checks, tests and step 4 again before it is committed.
 
 ## 7. Document
 
@@ -143,11 +157,15 @@ End with:
 - Each review finding and what was done with it.
 - Anything not done, not verified, or left for a person to decide.
 
-Don't commit unless asked. When asked: one commit with code, tests and docs
+Scratch files (a trial script, a sample document, a screenshot) are made
+outside the repo, in a temporary folder, and never in its root.
+
+Don't commit unless asked. Stage files by name, not with `git add -A`, and
+read `git status` first. When asked: one commit with code, tests and docs
 together, in the style of `git log` (`feat(scope): ...`).
 
 ## Smaller changes
 
-A typo, a comment, a one-line config change does not need seven steps. Do
+A typo, a comment, a one-line config change does not need all eight steps. Do
 the ones that apply and say which you skipped and why. Anything that
 changes behaviour gets steps 3, 5 and 6 at least.
