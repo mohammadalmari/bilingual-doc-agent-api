@@ -13,9 +13,10 @@
 #   OLLAMA_BASE_URL=http://ollama:11434 docker compose --profile gpu up --build
 #
 # Values come from the shell or from .env beside this file. POSTGRES_PASSWORD
-# is required. The app's own variables passed on are the ones below; the
-# rest of .env (FASTAPI_DEBUG, DATABASE_URL) is for running it natively and
-# is not read here. See the README, "Running with compose".
+# is required. The app's own variables passed on are the ones below, and
+# FASTAPI_SOURCES_DIR names the documents' folder to mount; the rest of .env
+# (FASTAPI_DEBUG, DATABASE_URL) is for running it natively and is not read
+# here. See the README, "Running with compose".
 
 name: bilingual-doc-agent
 
@@ -97,6 +98,9 @@ services:
       # The embedding model and the re-ranker, as `ingest` and `hf download`
       # left them on the host. Read-only: the app never downloads.
       - ${HUGGINGFACE_HUB:-${HOME}/.cache/huggingface/hub}:/models/huggingface/hub:ro
+      # The documents, as `download` left them, for the source document
+      # endpoint. Read-only: only ingestion, run natively, writes them.
+      - ${FASTAPI_SOURCES_DIR:-./data/raw}:/app/data/raw:ro
     # In the proxy's network, so that the API can listen on 127.0.0.1 and
     # trust forwarded headers from 127.0.0.1 alone: nothing reaches it but
     # Caddy. Its port and host names are set on caddy.

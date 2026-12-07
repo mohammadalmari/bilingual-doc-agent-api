@@ -24,4 +24,6 @@ Both are served in debug mode only.
 | Route | Needs | What it is for |
 | ----- | ----- | -------------- |
 | `GET /health` | Nothing | Readiness, for load balancers. 200 only when the app can also query the database, 503 otherwise |
+| `GET /documents/{id}` | Nothing | A corpus document's titles in both languages, and each physical page with its page label. 404 for an id that is not a corpus document. See [documents](features/documents.md) |
+| `GET /documents/{id}/file` | Nothing | The document's original file, PDF or spreadsheet, with byte ranges (206) so a viewer can load a large PDF in parts. 404 as above, and when the file is not on this server |
 | `POST /questions` | Nothing | Ask a question in Arabic or English. Streams the answer as server-sent events with a citation for every sentence, or a refusal when the documents do not contain the answer. The events and their order are on the [answering](features/answering.md#the-stream-contract) page |

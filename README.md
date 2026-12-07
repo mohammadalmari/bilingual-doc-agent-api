@@ -152,8 +152,10 @@ on the chat model's settings
 `compose.yaml`). `FASTAPI_DEBUG` and `DATABASE_URL` in `.env` are not
 read: the API in compose always runs in production mode, against the
 compose database. `OLLAMA_BASE_URL` overrides where Ollama is looked for,
-`POSTGRES_PORT` the database's port on this machine (5433), and
-`HUGGINGFACE_HUB` where the models are on disk (`~/.cache/huggingface/hub`).
+`POSTGRES_PORT` the database's port on this machine (5433),
+`HUGGINGFACE_HUB` where the models are on disk (`~/.cache/huggingface/hub`),
+and `FASTAPI_SOURCES_DIR` where the downloaded documents are (`data/raw`),
+which the API serves to open a citation.
 
 What is configured, and what is not loosened:
 
@@ -174,6 +176,8 @@ What is configured, and what is not loosened:
   `chrome://net-internals/#hsts` (delete `localhost`). `curl` and
   `127.0.0.1` are unaffected.
 - **Allowed hosts** are `localhost` only. **CORS** allows no origin.
+- **The documents are mounted read-only** from the sources folder; only
+  ingestion, run natively, writes there.
 - **The models are mounted read-only** from the host's Hugging Face cache,
   and the API never downloads (`HF_HUB_OFFLINE=1`). They run on CPU in
   the container, which adds seconds to a question on macOS (ADR 7). The

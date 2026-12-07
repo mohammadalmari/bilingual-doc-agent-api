@@ -12,6 +12,7 @@ from app.core.security import install_security
 from app.core.security.middleware import OPENAPI_URL
 from app.core.settings import Settings, get_settings
 from app.core.settings.security import MAX_BODY_SIZE
+from app.documents import router as documents
 from app.ingestion.embedder import SentenceTransformerEmbedder
 from app.retrieval.reranker import CrossEncoderReranker
 
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_security(app, settings)
     app.include_router(health.router)
     app.include_router(questions.router)
+    app.include_router(documents.router)
 
     return app
 

@@ -18,6 +18,7 @@ from app.ingestion.text import FullTextConfigurations, normalise
 # accident, the tests should notice.
 HEALTH = "/health"
 QUESTIONS = "/questions"
+DOCUMENTS = "/documents"
 
 # Nothing listens on port 1, so connecting is refused at once.
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://nobody@127.0.0.1:1/nowhere"
