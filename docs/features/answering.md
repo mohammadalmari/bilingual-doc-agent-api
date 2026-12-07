@@ -90,8 +90,12 @@ answer quality is the eval harness's.
 ## Settings
 
 Which chat model answers is two settings, the provider and the model's
-name, with the provider's key as a third; see `.env.example`. The hosted
-model is Claude, through `langchain-anthropic`.
+name; see `.env.example`. These two are all that change between the
+hosted and the local model. The hosted model is Claude, through
+`langchain-anthropic`, and needs its key. The local model is a model on
+Ollama, through `langchain-ollama`, found at `FASTAPI_OLLAMA_BASE_URL`: a
+property of the machine, set once, not of the mode. Running both in
+compose is in the [README](../../README.md#running-with-compose).
 
 The re-ranker threshold is `FASTAPI_RERANKER_THRESHOLDS`, a JSON object
 from re-ranker model to threshold, because each model scores on its own
@@ -125,7 +129,15 @@ map.
 - **A reply that stopped early is an error, not an answer.** Output cut
   off by the token limit still parses as far as it got. `_Reply` reads
   why the model stopped, and anything but a normal end ends the stream
-  with `error`.
+  with `error`. Not every integration says it the same way:
+  `langchain-anthropic` sets `normalized_finish_reason`, and
+  `langchain-ollama` passes on Ollama's own `done_reason` ("length" when
+  cut off). `_Reply` reads both; a new provider needs checking for its
+  own.
+- **The local model is run with a context window of 16,384 tokens.**
+  Ollama's default is a few thousand, and it drops the start of a longer
+  prompt without an error, which is the instructions. Eight passages, the
+  instructions and an answer fit in 16k, in Arabic too.
 - **Nothing but `ErrorEvent` leaves the function for a failure.** The
   response has started, so there is no status code left to send.
   `answer_question` catches every exception, logs it and yields `error`.
@@ -182,7 +194,16 @@ map.
   transaction. Holding its connection through a model call of many
   seconds would empty the pool under a few concurrent questions.
 - **No sampling settings are sent.** The current Claude models reject
-  `temperature`.
+  `temperature`; the local model runs with its own defaults too.
+- **The local model is asked for the same JSON as the hosted one**, by
+  Ollama's structured output (`format`, the same `ANSWER_SCHEMA`), not by
+  the prompt alone. Everything after the model, handles, retry and
+  refusal included, is the same code for both.
+- **The local model does not think** (`reasoning=False`), as the hosted
+  one is not asked to. A thinking model on a laptop spends a minute or
+  more before the first word.
+- **No local fallback when the hosted model fails, or the other way
+  round.** The provider is chosen once, at startup.
 
 ## Known costs and limits
 
@@ -238,6 +259,28 @@ map.
   call; an English question about the Arabic report was answered in
   English, and an Arabic one about the English report in Arabic, each
   cited to the right page.
+- **With the local model, offline, in compose** (`gemma4:e4b` on Ollama
+  0.40.19 on the macOS host, the ten manifest documents ingested, one
+  run each, 2026-12-07): the API container was put on a Docker network
+  with no route out, where it reached `host.docker.internal:11434` and
+  nothing else (not `1.1.1.1`, `huggingface.co` or the Ollama
+  registry). Asked through Caddy, four eval questions were answered
+  with citations to the pages `evals/dataset.toml` expects: `en-food-1`
+  (34 s), `ar-wdr-2026-1` in Arabic (40 s), `en-wbl-2026-1` (38 s) and
+  `ar-wdr-2023-1` in Arabic (42 s, citing the Arabic and the English
+  edition). "What is the capital of France?" was refused by the model
+  (49 s). A second run, after the compose layout's last change, asked
+  `en-food-1`, `ar-wdr-2026-1` and the France question again, offline,
+  with the same results and pages (46 to 48 s each). Most of each
+  answer's time is the embedding model and the re-ranker on CPU in the
+  container (ADR 7); the same stack with `claude-opus-5-5` took 47 s for
+  `en-food-1`.
+- **`gemma4:e4b` is the weakest link in what it writes, not in what it
+  cites.** In the first run it gave `ar-wdr-2026-1`'s 4.5% to the wrong
+  group of countries (right in the second), wrote a handle ("P1") into
+  its sentence text once, and said one Arabic sentence twice. The
+  citations were right each time. The eval harness, run with the local
+  model, is what will measure it.
 - **A missing key reads as a connection error in the log.** The client
   refuses to send a request with an empty key and LangChain reports
   "Connection to api.anthropic.com failed". The app warns at startup
@@ -276,6 +319,12 @@ map.
   embedding model nor a re-ranker that is not on disk (the tests refuse
   every outgoing connection and count the attempts), a debug app starts
   with no key, and the chat model is the one the settings name.
+- `test_local_model.py`, over HTTP with the app's own Ollama client and a
+  stand-in Ollama server behind its transport: an English and an Arabic
+  question answered with citations, the request carrying
+  `ANSWER_SCHEMA`, no thinking and the context window, a reply Ollama
+  cut off at its limit (an `error`), and a reply that says the passages
+  do not answer (a refusal). No real model runs in the tests.
 - `test_snippet.py`, unit tests of the citation's snippet.
 
 The scripted model cites "the passage containing this phrase", which it

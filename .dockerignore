@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies is needed. Above all, never .env: the app
+# reads it at startup and it holds keys and development settings.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!app/
+!migrations/
+**/__pycache__

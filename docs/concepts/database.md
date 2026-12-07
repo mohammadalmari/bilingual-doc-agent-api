@@ -116,6 +116,8 @@ that has lost its database.
   on the database it is run in. The app does not run it; the tests run it
   in the database they create. A server with pgvector installed does not
   enable it: a new development database needs `CREATE EXTENSION vector` run
-  in it once.
+  in it once. The compose database does it when it is first created, as
+  its superuser (`compose/initdb/01-app-role.sh`), and compose's `migrate`
+  container then runs the migrations before the API starts.
 - **The app does not check that pgvector is there at startup.** Only the
   connection is checked.

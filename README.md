@@ -90,8 +90,25 @@ curl -N http://127.0.0.1:8000/questions -H 'Content-Type: application/json' -d '
 The answer streams as server-sent events, with a citation to the document
 and page for every sentence (see
 [docs/features/answering.md](docs/features/answering.md)). The chat model
-is Claude and needs `ANTHROPIC_API_KEY`; without it the app starts in
-debug mode and a question ends in an `error` event.
+is Claude by default and needs `ANTHROPIC_API_KEY`; without it the app
+starts in debug mode and a question ends in an `error` event.
+
+### The local model
+
+The same questions can be answered by a local model on
+[Ollama](https://ollama.com), with no internet connection. Two settings
+switch it, and nothing else changes:
+
+```bash
+FASTAPI_CHAT_MODEL_PROVIDER=ollama
+FASTAPI_CHAT_MODEL=gemma4:e4b
+```
+
+The tag verified is **`gemma4:e4b`** (6.6 GB), with Ollama 0.40.19 on
+macOS: see [docs/features/answering.md](docs/features/answering.md) for
+what was run. Pull it once with `ollama pull gemma4:e4b`. Ollama is
+looked for at `http://localhost:11434`; `FASTAPI_OLLAMA_BASE_URL` points
+elsewhere.
 
 The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8000/docs.
 
@@ -101,8 +118,95 @@ Settings are read from environment variables, falling back to `api/.env`; see
 `.env.example` for every variable. `FASTAPI_DEBUG` is the one switch between
 development and production behaviour, and production is the default: without
 `FASTAPI_DEBUG=true` the app refuses to start unless `FASTAPI_ALLOWED_HOSTS`
-and `ANTHROPIC_API_KEY` are set, serves no interactive docs, redirects HTTP to HTTPS, and only allows the
+is set, and `ANTHROPIC_API_KEY` too when the chat model is the hosted one;
+it serves no interactive docs, redirects HTTP to HTTPS, and only allows the
 CORS origins you list.
+
+### Running with compose
+
+One command starts the database, the API and a TLS proxy in front of it,
+with the production settings:
+
+```bash
+docker compose up --build
+```
+
+**On macOS, start Ollama on the host first** (`ollama serve`, or the
+Ollama app), with the model pulled: Docker on macOS has no GPU, so the
+local model does not run in a container there (ADR 7). The API reaches it
+at `http://host.docker.internal:11434`. On Linux with an NVIDIA GPU, the
+`gpu` profile runs Ollama in a container instead; pull the model into it
+once:
+
+```bash
+OLLAMA_BASE_URL=http://ollama:11434 docker compose --profile gpu up --build
+docker compose exec ollama ollama pull gemma4:e4b
+```
+
+Compose reads its values from the shell or from `.env`. It needs
+`POSTGRES_PASSWORD`, for every `docker compose` command, so put it in
+`.env` (letters and digits: it goes into a connection string). It passes
+on the chat model's settings
+(`FASTAPI_CHAT_MODEL_PROVIDER`, `FASTAPI_CHAT_MODEL`,
+`ANTHROPIC_API_KEY`) and the retrieval models' (see the list in
+`compose.yaml`). `FASTAPI_DEBUG` and `DATABASE_URL` in `.env` are not
+read: the API in compose always runs in production mode, against the
+compose database. `OLLAMA_BASE_URL` overrides where Ollama is looked for,
+`POSTGRES_PORT` the database's port on this machine (5433), and
+`HUGGINGFACE_HUB` where the models are on disk (`~/.cache/huggingface/hub`).
+
+What is configured, and what is not loosened:
+
+- **HTTPS.** Caddy serves `https://localhost:8443` with a certificate from
+  its own local authority, and the API redirects plain HTTP as it does in
+  production. The API listens on 127.0.0.1 inside the network it shares
+  with Caddy, so the proxy is the only way in, and the only address whose
+  `X-Forwarded-Proto` it trusts. Give clients Caddy's root certificate:
+
+  ```bash
+  docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
+  curl -N --cacert caddy-root.crt https://localhost:8443/questions -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'
+  ```
+
+  Production also sends HSTS for a year. A browser keys it on the host
+  name, not the port: after one visit it sends every `http://localhost`
+  address, on any port, to HTTPS. Clear it in Chrome at
+  `chrome://net-internals/#hsts` (delete `localhost`). `curl` and
+  `127.0.0.1` are unaffected.
+- **Allowed hosts** are `localhost` only. **CORS** allows no origin.
+- **The models are mounted read-only** from the host's Hugging Face cache,
+  and the API never downloads (`HF_HUB_OFFLINE=1`). They run on CPU in
+  the container, which adds seconds to a question on macOS (ADR 7). The
+  image installs CPU-only torch, the version in `uv.lock`, from PyTorch's
+  own index, so that it does not carry the CUDA libraries.
+- **The API logs in as `app`, not as the superuser.** `app` owns the
+  database and its tables, and `POSTGRES_PASSWORD` is its password. The
+  superuser enables pgvector when the database is first created and then
+  has no password: it is reachable only with
+  `docker compose exec db psql --username postgres`.
+- **The proxy has no admin API** (`admin off`): it would listen on
+  `localhost:2019`, with no login, in the network the API shares.
+- **Every package in the image is checked against a hash**: the lock's,
+  and for the CPU torch wheels the two pinned in the `Dockerfile`, which
+  stop the build when `uv.lock` moves to another torch.
+
+On Linux without the `gpu` profile, a host Ollama must listen on more than
+127.0.0.1 for a container to reach it, and Ollama's API has no login: keep
+it off any network others can reach.
+
+The compose database starts empty. A `migrate` container creates the
+tables; the corpus is ingested natively, so that embedding uses the GPU
+(ADR 7), into the compose database's port, with `POSTGRES_PASSWORD` set
+in the shell too:
+
+```bash
+docker compose up -d --wait db
+DATABASE_URL=postgresql://app:$POSTGRES_PASSWORD@localhost:5433/bilingual_doc_agent uv run alembic upgrade head
+DATABASE_URL=postgresql://app:$POSTGRES_PASSWORD@localhost:5433/bilingual_doc_agent uv run python -m app.ingestion ingest
+```
+
+The tests and day-to-day development keep using the database `.env`
+names; the compose database is for running the app.
 
 ### Running in production
 

@@ -1,0 +1,19 @@
+# Terminates TLS for the API in compose.yaml, with a certificate from Caddy's
+# own local authority. The API runs in production mode and redirects plain
+# HTTP; it trusts X-Forwarded-Proto from this proxy only.
+{
+	# No admin API. It would listen on localhost:2019 with no login, in the
+	# network the API shares: a hole in the API could rewrite the proxy or
+	# serve the local authority's private key. The config is read at start.
+	admin off
+	# Inside a container there is no trust store to install the root into.
+	# Clients are given the root certificate instead (see the README).
+	skip_install_trust
+}
+
+localhost:8443 {
+	tls internal
+	# The API listens on 127.0.0.1 in the network this container shares.
+	# Server-sent events are passed on as they come.
+	reverse_proxy 127.0.0.1:8000
+}
