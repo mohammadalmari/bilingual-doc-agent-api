@@ -33,6 +33,11 @@ migration in the same commit (`uv run alembic revision --autogenerate -m
 "..."`, then read what it wrote), and `uv run alembic upgrade head` applies
 it to the development database.
 
+The corpus is listed in `sources/manifest.toml`. `sources/SOURCES.md` is
+generated from it: after editing the manifest, run `uv run python -m
+app.ingestion sources`; never edit the list by hand. Downloaded documents
+(`data/raw/`) are never committed.
+
 Fix the cause of a failure rather than suppressing it. When a suppression is
 truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.
 

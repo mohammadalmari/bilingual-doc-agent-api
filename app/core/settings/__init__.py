@@ -11,6 +11,7 @@ than swapping settings classes per environment.
 - ``models``: the embedding model, the re-ranker, the chat model and its
   credential
 - ``search``: the full-text configurations
+- ``sources``: the downloaded documents' folder and the mirror
 
 Modules only ever import from ``environment``, never from each other.
 
@@ -37,9 +38,10 @@ from .models import ModelsSettings
 from .search import SearchSettings
 from .security import SecuritySettings
 from .services import ServicesSettings
+from .sources import SourcesSettings
 
 
-class Settings(SecuritySettings, ServicesSettings, ModelsSettings, SearchSettings):
+class Settings(SecuritySettings, ServicesSettings, ModelsSettings, SearchSettings, SourcesSettings):
     """Every setting in one object."""
 
 
