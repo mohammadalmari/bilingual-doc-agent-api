@@ -25,6 +25,7 @@
 | `prices.py` | Reading the price table, the cost of a question |
 | `harness.py` | Asking one item and scoring it; a run of items |
 | `report.py` | The run file's format, the summary, the printed table |
+| `gate.py` | The gate: the verdict on a run against the baseline, and the pull-request comment |
 | `__main__.py` | The command: its options, the checks before a run, writing the file |
 
 ## Running it
@@ -85,6 +86,39 @@ Per item, in the run file, and as means in its summary:
 | Latency | Seconds from the question to the answer's last event; p50 and p95 |
 | Cost | The answer's input and output tokens, priced from `evals/prices.toml` |
 
+## The gate
+
+`decide(baseline, candidate, tuning=..., reset=...)` in `gate.py` takes two
+run files' contents (`RunReport`) and returns whether the change passes
+and the Markdown comment a contributor reads (ADR 6). It reads no files and
+calls no model; running the gate set in CI, keeping the baseline and
+posting the comment are ticket 14's.
+
+- **Paired per question.** For answer correctness and citation recall, the
+  gate takes the mean, over the gate-set questions scored in both runs, of
+  how far the candidate fell below the baseline on each. It fails when
+  either is more than 5 points (0.05); exactly 5 passes. A gain on one
+  question offsets a loss on another.
+- **The tuning set never counts.** Its item ids are passed as `tuning`;
+  those items are left out of the verdict, the regressed questions, the
+  metrics shown and the dataset changes.
+- **A dataset change is reported, not compared.** A question in only one
+  of the two runs is listed as added or removed and left out of the
+  pairing.
+- **No baseline passes, with a notice**, and the comment shows the
+  candidate's scores alone.
+- **A labelled reset passes and says so** (`reset=True`: the pull request
+  changes the judge, a rubric or the dataset). The comparison is still
+  shown, for information.
+- **The comment** has every metric of the summary for the baseline and the
+  candidate, computed over each run's gate-set questions; the paired change
+  in each gated score; each regressed question with every score before and
+  after; and the dataset changes. A question regressed when its answer
+  correctness or citation recall fell, or when it no longer refused (or
+  answered) as it should. Only the first two decide the verdict.
+- **Ids are written as inline code** with backticks and `|` replaced and
+  line breaks removed, so an id cannot break the comment's tables.
+
 ## Rules that are easy to break
 
 - **A refusal item counts only toward refusal accuracy.** Its correctness,
@@ -114,6 +148,12 @@ Per item, in the run file, and as means in its summary:
   are judged apart, so one failing leaves the other's score; the error
   says which failed, and a failure to read a cited passage is named as
   that, not as the judge's.
+- **A gated score this change lost to an error counts as 0 in the gate;
+  one the baseline lost leaves its question out of the pairing.** The
+  harness leaves correctness empty when the judge fails. Left out on the
+  candidate's side, a judge outage, or answers the judge cannot read,
+  would take exactly those questions out of the comparison and pass the
+  gate. The comment counts the errors on each side.
 - **Items run one after another**, so no item's latency includes another's
   wait. Retrieval is called before the answer, which on the first item
   loads the embedding model and the re-ranker outside the measured time.
@@ -200,5 +240,13 @@ Per item, in the run file, and as means in its summary:
   languages, cross-language and refusal items, 15 to 20 of them; a
   dataset that does not check out is refused, each way.
 - `test_scores.py`: unit tests of recall, precision and the percentile.
+- `test_gate.py`: unit tests of the gate on score fixtures: a drop of
+  exactly five points passes and one beyond fails, for each gated score; a
+  gain offsets a loss; the comparison is paired, not a difference of
+  means; tuning items never count; every metric shown for both runs; the
+  regressed questions with their scores before and after; an id that
+  tries to break the table; a missing baseline; added and removed items;
+  a labelled reset; no question in common; a score the candidate lost to
+  an error counted as 0, and one the baseline lost left out.
 
 No test calls the real judge; its rubrics are checked by the full run.
