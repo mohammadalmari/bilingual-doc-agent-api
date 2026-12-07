@@ -9,6 +9,7 @@ what it holds is covered by the [concepts](../concepts/index.md).
 | [Ingestion](ingestion.md) | The sources manifest and its download, the grader report, the corpus tables, the three stages (extract, chunk, embed) and the command that runs them, the embedding model |
 | [Retrieval](retrieval.md) | The retrieval function: vector and full-text search, their fusion, the re-ranker, the filters |
 | [Answering](answering.md) | `POST /questions`, the stream contract, the chat model interface, turning passage handles into citations |
+| [Documents](documents.md) | `GET /documents/{id}` and its file: a corpus document's details (titles, page labels) and original file, with byte ranges, for opening a citation |
 | [Evals](evals.md) | The eval dataset, the eval command, the scores, the pinned judge and its cache, the price table, the run file |
 
 A question passes through all three: ingestion filled the tables, retrieval

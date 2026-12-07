@@ -2,7 +2,8 @@
 Where the files of the sources manifest are kept on this machine, and the
 mirror the download step may fetch them from besides their origin.
 
-Only the ingestion command reads these; the app never downloads.
+The ingestion command reads both. The app reads only the folder, to serve a
+document's original file; it never downloads.
 """
 
 from pathlib import Path
@@ -15,8 +16,9 @@ from .environment import ROOT_DIR, EnvironmentSettings
 class SourcesSettings(EnvironmentSettings):
     """The downloaded documents' folder and the mirror."""
 
-    # Where `download` puts each document, as `<id>.pdf` or `<id>.xlsx`, and
-    # where `grade` and `ingest` read them. Ignored by version control: the
+    # Where `download` puts each document, as `<id>.pdf` or `<id>.xlsx`,
+    # where `grade` and `ingest` read them, and where the app serves them
+    # from. Ignored by version control: the
     # documents are never committed.
     sources_dir: Path = ROOT_DIR / "data" / "raw"
 

@@ -27,10 +27,14 @@ SOURCES_LIST_NAME = "SOURCES.md"
 # use (13xx-14xx) all are.
 EARLIEST_YEAR = 1900
 
+# A document id: lower-case words and digits joined by hyphens.
+DOCUMENT_ID_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+DOCUMENT_ID_MAX_LENGTH = 100
+
 type DocumentKind = Literal["pdf", "spreadsheet"]
 
 # What a downloaded document is named after, by kind.
-_EXTENSIONS: dict[DocumentKind, str] = {"pdf": ".pdf", "spreadsheet": ".xlsx"}
+EXTENSIONS: dict[DocumentKind, str] = {"pdf": ".pdf", "spreadsheet": ".xlsx"}
 
 
 def _https(value: str) -> str:
@@ -56,7 +60,7 @@ class ManifestDocument(BaseModel):
     # Stable for good: citations and eval items point at it. Lower-case
     # words and digits joined by hyphens, which also makes it safe as a
     # file name.
-    id: Annotated[str, Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=100)]
+    id: Annotated[str, Field(pattern=DOCUMENT_ID_PATTERN, max_length=DOCUMENT_ID_MAX_LENGTH)]
     kind: DocumentKind
     title_en: Text
     title_ar: Text
@@ -86,7 +90,7 @@ class ManifestDocument(BaseModel):
     @property
     def file_name(self) -> str:
         """What the downloaded file is called, here and on the mirror."""
-        return self.id + _EXTENSIONS[self.kind]
+        return self.id + EXTENSIONS[self.kind]
 
 
 class Manifest(BaseModel):

@@ -32,6 +32,7 @@ physical number identifies the page (ADR 1).
 | What the model is shown and must return | `app/answering/prompt.py` |
 | A handle checked and turned into a citation | `_finish` and `_citation` in `app/answering/service.py` |
 | The citation's shape | `app/answering/events.py` |
+| Opening a citation: the document's pages and labels, and its file | `app/documents/`, `GET /documents/{id}` and `GET /documents/{id}/file` |
 
 ## How it works
 
