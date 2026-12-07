@@ -223,7 +223,10 @@ class _Reply(BaseCallbackHandler):
         """
         if self.message is None:
             return None
-        reason = self.message.response_metadata.get("normalized_finish_reason")
+        metadata = self.message.response_metadata
+        # Not every integration normalizes the reason; Ollama's own is
+        # `done_reason`, "length" for a reply cut off at its limit.
+        reason = metadata.get("normalized_finish_reason") or metadata.get("done_reason")
         return reason if isinstance(reason, str) and reason != "stop" else None
 
     def usage(self) -> Usage | None:

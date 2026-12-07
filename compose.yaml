@@ -1,0 +1,145 @@
+# The database and the API, behind a TLS proxy, with one command:
+#
+#   docker compose up --build
+#
+# The API runs with its production settings: FASTAPI_DEBUG is never set here,
+# only localhost is an allowed host, no CORS origin is allowed, and plain
+# HTTP is redirected to HTTPS, which Caddy serves at https://localhost:8443.
+#
+# The local chat model runs on Ollama. On macOS Ollama runs on the host and
+# is reached at OLLAMA_BASE_URL (ADR 7); on Linux with an NVIDIA GPU the
+# `gpu` profile runs it here too:
+#
+#   OLLAMA_BASE_URL=http://ollama:11434 docker compose --profile gpu up --build
+#
+# Values come from the shell or from .env beside this file. POSTGRES_PASSWORD
+# is required. The app's own variables passed on are the ones below; the
+# rest of .env (FASTAPI_DEBUG, DATABASE_URL) is for running it natively and
+# is not read here. See the README, "Running with compose".
+
+name: bilingual-doc-agent
+
+x-api-environment: &api-environment
+  DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bilingual_doc_agent
+  FASTAPI_ALLOWED_HOSTS: localhost
+  # Switching between the hosted and the local model is these two.
+  FASTAPI_CHAT_MODEL_PROVIDER: ${FASTAPI_CHAT_MODEL_PROVIDER:-}
+  FASTAPI_CHAT_MODEL: ${FASTAPI_CHAT_MODEL:-}
+  FASTAPI_OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  # Must name what the corpus in the database was ingested with.
+  FASTAPI_EMBEDDING_MODEL: ${FASTAPI_EMBEDDING_MODEL:-}
+  FASTAPI_RERANKER_MODEL: ${FASTAPI_RERANKER_MODEL:-}
+  FASTAPI_RERANKER_THRESHOLDS: ${FASTAPI_RERANKER_THRESHOLDS:-}
+  FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC: ${FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC:-}
+  FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH: ${FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH:-}
+  FASTAPI_LOG_LEVEL: ${FASTAPI_LOG_LEVEL:-}
+
+services:
+  db:
+    # The image CI tests against: Postgres 16 with pgvector.
+    image: pgvector/pgvector:0.8.2-pg16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: bilingual_doc_agent
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./compose/initdb:/docker-entrypoint-initdb.d:ro
+    # On this machine only, so the corpus can be ingested natively (ADR 7).
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      # Over TCP: on first start the image runs initdb and the script in
+      # compose/initdb on a server that listens on its socket only, so a
+      # check of the socket could pass before the `app` role exists.
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "postgres", "--dbname", "bilingual_doc_agent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Brings the tables up to date, then stops.
+  migrate:
+    build: .
+    image: bilingual-doc-agent-api
+    command: ["alembic", "upgrade", "head"]
+    environment: *api-environment
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    volumes:
+      - ./compose/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Holds the local authority's root certificate and key.
+      - caddy-data:/data
+      - caddy-config:/config
+    # The API runs in this container's network (see api), so these are its
+    # too. Caddy owns the network rather than the API: when the API is
+    # restarted, by a crash or by Docker, it joins this same network again,
+    # where the published port still leads. Owned by the API, a restart left
+    # Caddy in a network nothing could reach. Caddy loads no models; a
+    # restart of Caddy itself needs `docker compose up -d` again.
+    ports:
+      - "127.0.0.1:8443:8443"
+    # Reaches Ollama on the host. Docker Desktop knows this name already;
+    # on Linux this maps it to the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  api:
+    build: .
+    image: bilingual-doc-agent-api
+    environment: *api-environment
+    volumes:
+      # The embedding model and the re-ranker, as `ingest` and `hf download`
+      # left them on the host. Read-only: the app never downloads.
+      - ${HUGGINGFACE_HUB:-${HOME}/.cache/huggingface/hub}:/models/huggingface/hub:ro
+    # In the proxy's network, so that the API can listen on 127.0.0.1 and
+    # trust forwarded headers from 127.0.0.1 alone: nothing reaches it but
+    # Caddy. Its port and host names are set on caddy.
+    network_mode: service:caddy
+    healthcheck:
+      # From inside, as the proxy would ask: the API redirects anything else.
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8000/health",
+          headers={"Host": "localhost", "X-Forwarded-Proto": "https"}), timeout=5)
+      interval: 10s
+      timeout: 10s
+      start_period: 30s
+      retries: 5
+    depends_on:
+      caddy:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Linux with an NVIDIA GPU only. Pull the model into it once:
+  #   docker compose exec ollama ollama pull <tag>
+  ollama:
+    image: ollama/ollama:0.40.19
+    profiles: [gpu]
+    volumes:
+      - ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  db:
+  caddy-data:
+  caddy-config:
+  ollama:

@@ -16,7 +16,7 @@ from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from .environment import EnvironmentSettings, is_debug
 
 # One entry per provider `app.answering.chat_model` can build.
-type ChatModelProvider = Literal["anthropic"]
+type ChatModelProvider = Literal["anthropic", "ollama"]
 
 
 class ModelsSettings(EnvironmentSettings):
@@ -65,10 +65,26 @@ class ModelsSettings(EnvironmentSettings):
         """The threshold of the re-ranker in use."""
         return self.reranker_thresholds[self.reranker_model]
 
+    # anthropic: Claude, hosted. ollama: a local model on an Ollama server.
+    # With the model's name, the only settings that change between the two.
     chat_model_provider: ChatModelProvider = "anthropic"
 
-    # The model's name as its provider spells it.
+    # The model's name as its provider spells it: an Ollama tag for ollama.
     chat_model: str = "claude-opus-5-5"
+
+    # Where the Ollama server listens. Read only when the provider is ollama.
+    # A property of the machine, not of the mode: it stays set when the
+    # provider is switched back.
+    ollama_base_url: str = "http://localhost:11434"
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def _check_ollama_base_url(cls, value: str) -> str:
+        if not value.startswith(("http://", "https://")):
+            raise ValueError(
+                f"FASTAPI_OLLAMA_BASE_URL {value!r} must include the scheme, e.g. http://"
+            )
+        return value.rstrip("/")
 
     # ANTHROPIC_API_KEY rather than FASTAPI_*: the name the provider's own
     # tooling reads. Kept out of reprs and logs.

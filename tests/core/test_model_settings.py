@@ -67,3 +67,54 @@ def test_settings_without_a_usable_threshold_for_the_reranker_are_refused(
 
     with pytest.raises(ValidationError, match="threshold"):
         Settings(_env_file=None, **given)
+
+
+# --- the chat model's provider ---
+
+
+def test_the_local_model_is_chosen_by_the_provider_and_the_model_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Going local changes two variables; the Ollama address has a default."""
+    monkeypatch.setenv("FASTAPI_CHAT_MODEL_PROVIDER", "ollama")
+    monkeypatch.setenv("FASTAPI_CHAT_MODEL", "gemma4:e4b")
+
+    settings = Settings(_env_file=None, debug=True)
+
+    assert settings.chat_model_provider == "ollama"
+    assert settings.chat_model == "gemma4:e4b"
+    assert settings.ollama_base_url == "http://localhost:11434"
+
+
+def test_production_settings_for_the_local_model_need_no_key_for_the_hosted_one() -> None:
+    """A machine with no internet connection has no use for one."""
+    settings = Settings(
+        _env_file=None,
+        debug=False,
+        allowed_hosts=["api.example.com"],
+        chat_model_provider="ollama",
+        chat_model="gemma4:e4b",
+        ANTHROPIC_API_KEY=None,
+    )
+
+    assert settings.anthropic_api_key is None
+
+
+def test_the_ollama_address_is_read_without_a_trailing_slash() -> None:
+    settings = Settings(_env_file=None, debug=True, ollama_base_url="http://ollama:11434/")
+
+    assert settings.ollama_base_url == "http://ollama:11434"
+
+
+@pytest.mark.parametrize("address", ["ollama:11434", "localhost", ""])
+def test_an_ollama_address_without_a_scheme_is_refused(address: str) -> None:
+    with pytest.raises(ValidationError, match="FASTAPI_OLLAMA_BASE_URL"):
+        Settings(_env_file=None, debug=True, ollama_base_url=address)
+
+
+def test_a_provider_the_app_cannot_build_is_refused() -> None:
+    # As the environment would give it: a value the type does not allow.
+    given: dict[str, Any] = {"chat_model_provider": "openai"}
+
+    with pytest.raises(ValidationError, match="chat_model_provider"):
+        Settings(_env_file=None, debug=True, **given)
