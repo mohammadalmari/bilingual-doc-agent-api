@@ -1,0 +1,257 @@
+"""
+Scoring one eval item, and a run of them.
+
+An item is asked of the answering function the API uses, `answer_question`,
+with the run's models and settings, and scored from the events it gives
+back. Retrieval recall at k comes from the retrieval function that
+answering calls, asked the same question on its own.
+
+Items run one after another, so that one item's latency is not another's
+wait.
+"""
+
+import logging
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from langchain_core.language_models import BaseChatModel
+from sqlalchemy import text
+
+from app.answering.events import Citation, ErrorEvent, FinalEvent, StatusEvent
+from app.answering.service import answer_question, snippet
+from app.core.database import SessionFactory
+from app.evals.dataset import EvalItem, PageSource, Place
+from app.evals.judge import Judge
+from app.evals.prices import Price
+from app.evals.report import ItemResult, ItemScores
+from app.evals.scores import precision, recall
+from app.ingestion.embedder import Embedder
+from app.ingestion.text import FullTextConfigurations
+from app.retrieval.reranker import Reranker
+from app.retrieval.service import retrieve
+
+logger = logging.getLogger(__name__)
+
+_CHUNKS_ON_PAGE = text(
+    """
+    SELECT chunk.text
+    FROM chunk
+    JOIN page ON page.id = chunk.page_id
+    WHERE page.document_id = :document_id AND page.number = :page
+    """
+)
+
+
+@dataclass(frozen=True)
+class Run:
+    """What every item of one run is answered and scored with."""
+
+    sessions: SessionFactory
+    embedder: Embedder
+    reranker: Reranker
+    chat_model: BaseChatModel
+    threshold: float
+    configurations: FullTextConfigurations
+    judge: Judge
+    price: Price
+    # How many of retrieval's passages count for retrieval recall.
+    k: int
+
+
+def _place(citation: Citation) -> Place:
+    return PageSource(document=citation.document_id, page=citation.locator.page)
+
+
+def _distinct(places: Sequence[Place]) -> list[Place]:
+    return list(dict.fromkeys(places))
+
+
+async def _passage_text(run: Run, citation: Citation) -> str | None:
+    """
+    The whole passage a citation stands for. A citation carries the start of
+    its passage, not its text, so the passage is found among the chunks of
+    the cited page by that start.
+    """
+    async with run.sessions() as session:
+        connection = await session.connection()
+        texts = await connection.scalars(
+            _CHUNKS_ON_PAGE,
+            {"document_id": citation.document_id, "page": citation.locator.page},
+        )
+    return next((text_ for text_ in texts if snippet(text_) == citation.snippet), None)
+
+
+async def _support(run: Run, final: FinalEvent) -> float | None:
+    """The share of (sentence, cited passage) pairs whose passage backs the sentence."""
+    citations = {citation.handle: citation for citation in final.citations}
+    verdicts: list[float] = []
+    for sentence in final.sentences:
+        for handle in sentence.handles:
+            try:
+                passage = await _passage_text(run, citations[handle])
+            except Exception as failure:
+                # Named, so that a database failure is not read as the judge's.
+                raise RuntimeError(f"reading the cited passage failed: {failure}") from failure
+            # Not found: the corpus changed under the run. Nothing backs
+            # the sentence that the judge could be shown.
+            if passage is None:
+                verdicts.append(0.0)
+                continue
+            verdicts.append((await run.judge.support(sentence.text, passage)).score)
+    return sum(verdicts) / len(verdicts) if verdicts else None
+
+
+async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool, float]:
+    """The answer's last event, whether the chat model was asked, and the seconds taken."""
+    asked_model = False
+    last: FinalEvent | ErrorEvent | None = None
+    started = time.perf_counter()
+    async with run.sessions() as session:
+        async for event in answer_question(
+            item.question,
+            session=session,
+            embedder=run.embedder,
+            reranker=run.reranker,
+            chat_model=run.chat_model,
+            threshold=run.threshold,
+            configurations=run.configurations,
+        ):
+            if isinstance(event, StatusEvent) and event.step == "answering":
+                asked_model = True
+            elif isinstance(event, FinalEvent | ErrorEvent):
+                last = event
+    elapsed = time.perf_counter() - started
+    if last is None:
+        raise RuntimeError("The answering function ended without a final or an error event")
+    return last, asked_model, elapsed
+
+
+async def _retrieved(run: Run, item: EvalItem) -> list[Place]:
+    """The places of the top k passages retrieval gives the item's question."""
+    async with run.sessions() as session:
+        passages = await retrieve(
+            session,
+            run.embedder,
+            run.reranker,
+            item.question,
+            configurations=run.configurations,
+            limit=run.k,
+        )
+    return _distinct(
+        [PageSource(document=passage.document_id, page=passage.page_number) for passage in passages]
+    )
+
+
+def _tokens(final: FinalEvent | None, asked_model: bool) -> tuple[int | None, int | None]:
+    """
+    The answer's input and output tokens: none for a question refused before
+    the model was asked, unknown for a model that reported no counts.
+    """
+    if final is not None and final.usage is not None:
+        return final.usage.input_tokens, final.usage.output_tokens
+    return (None, None) if asked_model else (0, 0)
+
+
+async def score_item(run: Run, item: EvalItem) -> ItemResult:
+    """
+    Ask one item's question and score the answer. A failure of the
+    harness's own retrieval call or of the judge is the item's error, as an
+    answer that ended in one is: the run goes on, and is reported as failed.
+    """
+    problems: list[str] = []
+    # Retrieval first: on the first item this loads the embedding model and
+    # the re-ranker, which is then not counted in the answer's latency.
+    retrieved: list[Place] | None = None
+    try:
+        retrieved = await _retrieved(run, item)
+    except Exception as failure:
+        logger.exception("Retrieval for eval item %s failed", item.id)
+        problems.append(f"retrieval failed: {failure}")
+
+    last, asked_model, latency = await _ask(run, item)
+    final = last if isinstance(last, FinalEvent) else None
+    if isinstance(last, ErrorEvent):
+        problems.insert(0, last.message)
+    input_tokens, output_tokens = _tokens(final, asked_model)
+    refused = final is not None and final.refusal
+    cited = _distinct([_place(citation) for citation in final.citations]) if final else []
+    retrieval_recall = (
+        recall(item.expected_sources, retrieved)
+        if retrieved is not None and not item.refusal
+        else None
+    )
+
+    correctness_reason: str | None = None
+    if item.refusal:
+        scores = ItemScores(
+            answer_correctness=None,
+            citation_recall=None,
+            citation_precision=None,
+            support=None,
+            retrieval_recall_at_k=None,
+            refusal_correct=refused,
+        )
+    elif final is None or final.refusal:
+        # Nothing to judge: an answerable question that got no answer.
+        scores = ItemScores(
+            answer_correctness=0.0,
+            citation_recall=0.0,
+            citation_precision=None,
+            support=None,
+            retrieval_recall_at_k=retrieval_recall,
+            refusal_correct=False,
+        )
+    else:
+        # Apart, so that a failed support check keeps the correctness
+        # verdict, and the other way round.
+        correctness: float | None = None
+        support: float | None = None
+        try:
+            judgement = await run.judge.correctness(
+                item.question, item.expected_answer, final.answer
+            )
+            correctness, correctness_reason = judgement.score, judgement.reason
+        except Exception as failure:
+            logger.exception("Judging the correctness of eval item %s failed", item.id)
+            problems.append(f"judging correctness failed: {failure}")
+        try:
+            support = await _support(run, final)
+        except Exception as failure:
+            logger.exception("The support check of eval item %s failed", item.id)
+            problems.append(f"support check failed: {failure}")
+        scores = ItemScores(
+            answer_correctness=correctness,
+            citation_recall=recall(item.expected_sources, cited),
+            citation_precision=precision(item.expected_sources, cited),
+            support=support,
+            retrieval_recall_at_k=retrieval_recall,
+            refusal_correct=True,
+        )
+
+    return ItemResult(
+        id=item.id,
+        language=item.language,
+        type=item.type,
+        cross_language=item.cross_language,
+        answer=final.answer if final is not None else "",
+        refused=refused,
+        error="; ".join(problems) or None,
+        cited=cited,
+        retrieved=retrieved or [],
+        scores=scores,
+        correctness_reason=correctness_reason,
+        latency_seconds=latency,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cost_usd=(
+            run.price.cost(input_tokens, output_tokens)
+            if input_tokens is not None and output_tokens is not None
+            else None
+        ),
+    )
+
+
+async def run_items(run: Run, items: Sequence[EvalItem]) -> list[ItemResult]:
+    """Score the items in order."""
+    return [await score_item(run, item) for item in items]

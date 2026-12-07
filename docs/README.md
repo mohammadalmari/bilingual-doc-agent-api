@@ -19,6 +19,8 @@ How the API works and why it is built the way it is. The
   [ingestion](features/ingestion.md) page.
 - "Which events does a question produce, and in what order?" The
   [answering](features/answering.md) page.
+- "How good are the answers, and how do I check a change?" The
+  [evals](features/evals.md) page.
 - "How does the app reach Postgres, who commits, and how are tables
   made?" The [database](concepts/database.md) page.
 - "Which database do the tests run in, and what is reset between them?" The

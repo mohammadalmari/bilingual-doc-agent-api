@@ -26,6 +26,9 @@ logs/
 # Source documents are downloaded by a script, never committed
 data/raw/
 
+# Eval runs and the judge's cache are written by the eval command
+data/evals/
+
 # Editors / OS
 .vscode/
 .idea/

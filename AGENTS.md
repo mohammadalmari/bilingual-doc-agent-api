@@ -38,6 +38,12 @@ generated from it: after editing the manifest, run `uv run python -m
 app.ingestion sources`; never edit the list by hand. Downloaded documents
 (`data/raw/`) are never committed.
 
+The eval items are in `evals/dataset.toml`. `uv run python -m app.evals run`
+scores the answering function on them and writes a run file under
+`data/evals/runs/` (not committed). It calls the hosted chat model and the
+judge, so it costs money: run it when a change could move the scores, not as
+one of the checks above. See [docs/features/evals.md](docs/features/evals.md).
+
 Fix the cause of a failure rather than suppressing it. When a suppression is
 truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.
 

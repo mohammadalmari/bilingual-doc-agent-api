@@ -1,0 +1,20 @@
+# What each chat model costs, for the eval harness's cost per question.
+#
+# US dollars per million tokens, at Anthropic's first-party API rates as
+# listed on 2026-12-07. Input tokens are priced at the input rate even when
+# the provider served them from its prompt cache, so a cost here is an upper
+# bound. A run with a chat model that has no entry stops before it starts:
+# add the model here first.
+
+[models."claude-opus-5-5"]
+input = 4.00
+output = 20.00
+
+[models."claude-sonnet-5-5"]
+input = 2.00
+output = 10.00
+
+# For prompts of up to 100,000 tokens, which an answer's prompt always is.
+[models."claude-haiku-5-5"]
+input = 0.10
+output = 0.50
