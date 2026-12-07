@@ -151,6 +151,66 @@ async def test_a_citation_of_a_page_that_was_not_expected_lowers_recall_and_prec
     assert answered.scores.citation_precision == 0.0
 
 
+async def test_an_item_answered_from_a_sheet_is_scored_by_the_sheet_it_cites(
+    evaluate: Evaluate, regional_figures: str, judge: ScriptedJudgeModel
+) -> None:
+    question = "How many customers does the West region have?"
+    sheet_item = (
+        "[[item]]\n"
+        'id = "west-customers"\n'
+        f'question = "{question}"\n'
+        'expected_answer = "21,300."\n'
+        f'expected_sources = [[{{ document = "{regional_figures}", sheet = "Spending" }}]]\n'
+        'language = "en"\n'
+        'type = "number"\n'
+    )
+    model = ByQuestionChatModel(
+        replies={question: [Say("The West region has 21,300 customers.", citing=("21300",))]},
+        sql="SELECT region, customers FROM example_regional_figures_2023_sheet_1 "
+        "WHERE region = 'West'",
+    )
+
+    outcome = await evaluate([sheet_item], chat_model=model)
+
+    assert outcome.report is not None
+    [answered] = outcome.report.items
+    assert [place.model_dump() for place in answered.cited] == [
+        {"document": regional_figures, "sheet": "Spending"}
+    ]
+    assert answered.scores.citation_recall == 1.0
+    assert answered.scores.citation_precision == 1.0
+    assert answered.scores.retrieval_recall_at_k == 1.0
+    # The judge is shown what the query returned, the figure included.
+    assert answered.scores.support == 1.0
+    assert any("21300" in prompt for prompt in judge.prompts if "<passage>" in prompt)
+
+
+async def test_the_support_check_of_a_sheet_citation_is_shown_every_cited_row(
+    evaluate: Evaluate, regional_figures: str, judge: ScriptedJudgeModel
+) -> None:
+    """West is the fourth row returned: past what a citation's snippet holds."""
+    question = "How many customers does the West region have?"
+    sheet_item = (
+        "[[item]]\n"
+        'id = "west-customers"\n'
+        f'question = "{question}"\n'
+        'expected_answer = "21,300."\n'
+        f'expected_sources = [[{{ document = "{regional_figures}", sheet = "Spending" }}]]\n'
+        'language = "en"\n'
+        'type = "number"\n'
+    )
+    model = ByQuestionChatModel(
+        replies={question: [Say("The West region has 21,300 customers.", citing=("21300",))]},
+        sql="SELECT region, customers FROM example_regional_figures_2023_sheet_1 "
+        "WHERE customers > 5000 ORDER BY source_row",
+    )
+
+    await evaluate([sheet_item], chat_model=model)
+
+    support = [prompt for prompt in judge.prompts if "<passage>" in prompt]
+    assert any("8 | West | 15.5 | 21300 | 2024-01-16" in prompt for prompt in support)
+
+
 async def test_the_support_check_judges_each_cited_sentence_against_its_whole_passage(
     evaluate: Evaluate, english_report: str, judge: ScriptedJudgeModel
 ) -> None:

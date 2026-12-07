@@ -9,6 +9,9 @@ can be opened at its page.
   and for a PDF each physical page with its page label.
 - `GET /documents/{id}/file`: the document's original file, with byte
   ranges.
+- `GET /documents/{id}/sheets/{sheet}/rows`: the rows of a sheet's table in
+  a range of sheet rows, the ones a sheet locator names, with the
+  columns' headers. Reading them is [tables](tables.md)' `sheet_rows`.
 - No tables. It reads the `document` and `page` rows
   [ingestion](ingestion.md) writes, and the files `download` left in the
   sources folder (`FASTAPI_SOURCES_DIR`, `data/raw/` by default).
@@ -21,7 +24,19 @@ to show the page label beside the physical page, the file for pdf.js.
 | Module | Holds |
 | ------ | ----- |
 | `service.py` | Finding a corpus document by its manifest id, its pages, and the path of its file |
-| `router.py` | The two routes |
+| `router.py` | The three routes |
+
+## The rows of a sheet
+
+`first_row` and `last_row` are sheet rows, as in a locator, both required,
+from 1, with `first_row` no greater than `last_row` (422 otherwise). The
+sheet is named as the workbook names it, URL-encoded: `المدن` is
+`%D8%A7%D9%84%D9%85%D8%AF%D9%86`. The answer holds the document id, the
+sheet, the range asked for, the columns (`name`, `header`, `type`), each
+row as its `source_row` and its `values` in the columns' order, and
+`truncated`. Numbers come as JSON numbers, dates as ISO text. A row the
+sheet left empty is not there, so `source_row` can skip. A sheet with no
+table is a 404, like one that does not exist.
 
 ## Rules that are easy to break
 
@@ -66,12 +81,20 @@ to show the page label beside the physical page, the file for pdf.js.
   checked it; hashing a large PDF on every range request would cost more
   than the rest of the request. A file replaced after ingestion is served
   as it is, and its pages may not be the ones the citations name.
-- **A spreadsheet has no pages**: `page_count` is 0. Its sheets come with
-  its tables.
+- **A spreadsheet has no pages**: `page_count` is 0. Its sheets are read
+  through the rows route, one range at a time.
+- **The rows route gives at most 500 rows**, from the start of the range;
+  `truncated` says there were more. A range outside the table is a 200
+  with no rows, not a 404, since the sheet is there.
 - **In compose, the sources folder is mounted read-only** from
   `FASTAPI_SOURCES_DIR`, or `./data/raw`. Without it, every file is a 404.
 
 ## Tests
+
+`tests/documents/test_sheet_rows.py`, over HTTP with the fixture
+spreadsheet: a range with an empty sheet row in it, an Arabic sheet, a
+sheet, table or document that is not there (404), ranges
+that are not ranges (422), and a range outside the table.
 
 `tests/documents/test_documents.py`, over HTTP with the fixture PDFs
 ingested for real and copied into a sources folder of the test's own: the

@@ -8,11 +8,18 @@ touched.
 """
 
 from asyncer import asyncify
-from sqlmodel import and_, col, select
+from sqlmodel import and_, col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.embedder import Embedder
-from app.ingestion.models import EMBEDDING_DIMENSIONS, Chunk, Document, Embedding, Page
+from app.ingestion.models import (
+    EMBEDDING_DIMENSIONS,
+    Chunk,
+    Document,
+    Embedding,
+    Page,
+    Sheet,
+)
 
 # How many chunks go to the model at once, and into one commit.
 BATCH_SIZE = 32
@@ -41,8 +48,10 @@ async def embed(session: AsyncSession, embedder: Embedder, document_id: str | No
     """
     statement = (
         select(Chunk, Document)
-        .join(Page, col(Page.id) == col(Chunk.page_id))
-        .join(Document, col(Document.id) == col(Page.document_id))
+        # A chunk is on a page or on a sheet, never both.
+        .outerjoin(Page, col(Page.id) == col(Chunk.page_id))
+        .outerjoin(Sheet, col(Sheet.id) == col(Chunk.sheet_id))
+        .join(Document, col(Document.id) == func.coalesce(Page.document_id, Sheet.document_id))
         .outerjoin(
             Embedding,
             and_(

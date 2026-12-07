@@ -10,8 +10,9 @@ stages, with the details the manifest gives.
 Both read only files whose checksum is the manifest's: a file that changed
 since it was downloaded is refused, not graded or ingested.
 
-A spreadsheet is only registered for now: a document row with no pages, so
-nothing of it is searched. Reading its tables is a later step.
+A spreadsheet's first stage makes each sheet's table an extracted table
+(`app.tables.extract`); the chunk and embed stages then make it searchable,
+as they do a PDF's pages.
 """
 
 import zipfile
@@ -24,7 +25,6 @@ import pymupdf
 # openpyxl parses the workbook's XML with defusedxml when it is installed,
 # which is why that is a dependency: it is never imported here.
 from openpyxl import load_workbook
-from sqlmodel import col, delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.chunk import chunk
@@ -33,8 +33,9 @@ from app.ingestion.embed import describe_embedded, embed
 from app.ingestion.embedder import Embedder
 from app.ingestion.extract import DocumentDetails, extract, read_pdf
 from app.ingestion.manifest import ManifestDocument
-from app.ingestion.models import SPREADSHEET, Document, Page
+from app.ingestion.models import SPREADSHEET
 from app.ingestion.text import FullTextConfigurations
+from app.tables.extract import extract_spreadsheet
 
 
 class NotDownloadedError(Exception):
@@ -89,8 +90,8 @@ def _grade_pdf(document: ManifestDocument, path: Path) -> DocumentGrade:
 
 
 def _grade_spreadsheet(document: ManifestDocument, path: Path) -> DocumentGrade:
-    # Its tables are not read yet, so all there is to grade is that it is a
-    # workbook with a sheet in it.
+    # A sheet without a table is not a failing one, as a page can be: all
+    # there is to grade is that it is a workbook with a sheet in it.
     try:
         workbook = load_workbook(path, read_only=True)
     except (zipfile.BadZipFile, KeyError, OSError, ValueError) as error:
@@ -149,29 +150,6 @@ def _details(document: ManifestDocument) -> DocumentDetails:
     )
 
 
-async def register(session: AsyncSession, document: ManifestDocument) -> None:
-    """
-    Store a document's row with no pages, and commit: how a spreadsheet is
-    held until its tables are read. Its id is kept as `extract` keeps one.
-    """
-    row = await session.get(Document, document.id)
-    if row is None:
-        row = Document(id=document.id, kind=document.kind, checksum=document.sha256)
-        session.add(row)
-    details = _details(document)
-    row.kind = document.kind
-    row.title_en = details.title_en
-    row.title_ar = details.title_ar
-    row.publisher = details.publisher
-    row.publication_date = details.publication_date
-    row.origin_url = details.origin_url
-    row.checksum = document.sha256
-    await session.flush()
-    # A document that was a PDF under this id has no pages now.
-    await session.exec(delete(Page).where(col(Page.document_id) == document.id))
-    await session.commit()
-
-
 async def ingest_documents(
     session: AsyncSession,
     documents: Sequence[ManifestDocument],
@@ -193,11 +171,11 @@ async def ingest_documents(
     embedded = 0
     for document in documents:
         if document.kind == SPREADSHEET:
-            await register(session, document)
-            lines.append(f"{document.id}: registered, its tables are not read yet")
-            continue
-        report = await extract(session, paths[document.id], _details(document))
-        lines.append(report.describe())
+            read = await extract_spreadsheet(session, paths[document.id], _details(document))
+            lines.append(read.describe())
+        else:
+            report = await extract(session, paths[document.id], _details(document))
+            lines.append(report.describe())
         chunked = await chunk(session, document.id, configurations=configurations)
         if chunked.chunks:
             lines.append(f"{document.id}: {chunked.chunks} chunks")

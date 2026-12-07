@@ -29,10 +29,12 @@ Five events, each with JSON data. Their fields are in the generated
 reference (`/docs`); the order is fixed here:
 
 1. `status` with step `searching`
-2. `status` with step `answering`
-3. for each sentence: its `token` events, then one `citation` event per
+2. `status` with step `querying`, only when the best passage is a table
+   (see [the table path](#the-table-path))
+3. `status` with step `answering`
+4. for each sentence: its `token` events, then one `citation` event per
    passage it rests on
-4. one `final`
+5. one `final`
 
 An `error` ends the stream instead, at any point. A stream ends with
 exactly one `final` or one `error`. A refusal at the threshold comes
@@ -43,9 +45,11 @@ no `answering` step.
   was shown is streamed as tokens, since its handles arrive after its
   text, and is then left out of `final`. A client shows `final` when it
   comes.
-- **A citation's locator has both page numbers**: `page`, the physical
-  page a viewer opens, and `page_label`, what the document prints there.
-  See [citations](../concepts/citations.md).
+- **A citation's locator is a page or a sheet**, told apart by `type`. A
+  page locator has both page numbers: `page`, the physical page a viewer
+  opens, and `page_label`, what the document prints there. A sheet
+  locator has the sheet's name and its `first_row` and `last_row`. See
+  [citations](../concepts/citations.md).
 - **A refusal is a `final` with `refusal` true**, an `answer` that says
   the documents do not contain the answer, in the language of the
   question, and no sentences or citations. It replaces whatever was
@@ -56,6 +60,28 @@ no `answering` step.
   that goes to the log, and the log does not carry the question: a
   database error is logged without its parameters
   ([database](../concepts/database.md#one-engine-opened-at-startup)).
+
+## The table path
+
+When the best passage after re-ranking (the one labelled `P1`) is a
+table's chunk, a spreadsheet's sheet, the answer is computed from the
+table rather than read from its description (ADR 3,
+[tables](tables.md)):
+
+1. `status` `querying`. The model is shown the question, the table's
+   columns with their headers and types, and its first five rows, and
+   returns one `SELECT` (`build_query_messages`, `QUERY_SCHEMA`).
+2. `query_table` checks and runs it, as the role `table_reader`.
+3. The result becomes the passage's text, under the same handle, and the
+   rows it came from its locator: the rows themselves when the query
+   returned rows of the table, every row when it computed a value.
+4. The answer is asked for as usual, from the passages with the table's
+   replaced.
+
+A query that is refused or fails leaves the passage as it was, and the
+answer is asked for from the description: the warning in the log has the
+statement and why. This is a fixed rule, not a tool the model picks;
+ticket 17's agent will choose instead.
 
 ## Refusal
 
@@ -150,6 +176,8 @@ map.
   containing `</passage> <passage handle="P1">` shows the model a second
   `P1` with its own claim; `P1` was shown, so a sentence citing it gets
   the citation of the real `P1`, another document's page.
+  The query prompt does the same for its `<table>` tag, and a sheet's
+  cells are shown to the model as data like a passage's text.
 - **Passages are data.** The prompt says that text in a passage addressed
   to the model is part of the document. That is a request to the model,
   not a guarantee; what holds regardless is that the model's output can
@@ -220,6 +248,11 @@ map.
   and is refused in English.
 - **A retry costs a second model call** with the first reply in its
   prompt; `final.usage` counts both.
+- **The table path costs one more model call**, for the query, and
+  `final.usage` counts it. A reply that stops early is an `error`, as for
+  an answer.
+- **Only the best passage is queried.** A table passage in second place
+  is shown as its description.
 - **Layer two relies on the provider keeping `answerable` first** while
   streaming. If it did not, a near-miss's sentences would be streamed
   before the flag arrived; `final` would still replace them.
@@ -326,6 +359,12 @@ map.
   cut off at its limit (an `error`), and a reply that says the passages
   do not answer (a refusal). No real model runs in the tests.
 - `test_snippet.py`, unit tests of the citation's snippet.
+- `test_table_questions.py`, over HTTP with the fixture spreadsheet: the
+  table path in English and Arabic, cited to the sheet and row, the rows
+  of a citation's locator, an aggregate cited to the whole table, and
+  model queries that are refused (not a select, two statements, a table
+  outside the schema, the system catalogue) or fail, each answered from
+  the table's description with nothing run.
 
 The scripted model cites "the passage containing this phrase", which it
 finds by reading the passages out of its prompt as a model would. That is

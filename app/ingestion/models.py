@@ -1,6 +1,11 @@
 """
-The tables ingestion fills: documents, their pages, the chunks cut from each
-page, and one embedding per chunk and embedding model.
+The tables ingestion fills: documents, their pages and sheets, the table
+catalogue, the chunks cut from each page or made for each extracted table,
+and one embedding per chunk and embedding model.
+
+The extracted tables themselves are not here: each is a table of its own in
+the `extracted` schema, made by ingestion (`app.tables.extract`) and listed
+in the catalogue (ADR 3).
 
 Only ingestion writes these. Retrieval reads them. The tables themselves are
 created by the migrations in ``migrations/``, which must be changed together
@@ -8,10 +13,11 @@ with this module.
 """
 
 from datetime import date
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import CheckConstraint, Column, Index, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlmodel import Field, SQLModel
 
 # BGE-M3 and multilingual-e5 are both 1024-dimensional, so one vector column
@@ -75,12 +81,69 @@ class Page(SQLModel, table=True):
     extraction_grade: str
 
 
+class Sheet(SQLModel, table=True):
+    """One worksheet of a spreadsheet document: the spreadsheet's page."""
+
+    __table_args__ = (
+        UniqueConstraint("document_id", "position", name="sheet_once_per_document"),
+        UniqueConstraint("document_id", "name", name="sheet_name_once_per_document"),
+        CheckConstraint("position >= 1", name="sheet_position_from_one"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    # No index of its own: the unique constraints start with this column.
+    document_id: str = Field(foreign_key="document.id", ondelete="CASCADE")
+    # As the workbook names it. A sheet locator names the sheet by this.
+    name: str
+    # Its place among the workbook's sheets, from 1.
+    position: int
+
+
+class ExtractedTable(SQLModel, table=True):
+    """
+    The table catalogue: one row per extracted table, saying where it came
+    from and what its columns were called in the source (ADR 3).
+    """
+
+    __tablename__ = "extracted_table"
+    __table_args__ = (
+        CheckConstraint("first_row >= 1 AND last_row >= first_row", name="table_rows_in_order"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    document_id: str = Field(foreign_key="document.id", ondelete="CASCADE", index=True)
+    # The sheet its rows were read from: with the row range, its locator.
+    sheet_id: int = Field(foreign_key="sheet.id", ondelete="CASCADE", unique=True)
+    # Its name in the `extracted` schema, which a query names it by.
+    name: str = Field(unique=True)
+    # Each column in order, as {"name", "header", "type"}: its sanitised
+    # name in the table, the header the sheet gives it (Arabic or English,
+    # as written), and its SQL type. `source_row` is not listed.
+    columns: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
+    # The sheet rows its rows came from, as the spreadsheet numbers them.
+    first_row: int
+    last_row: int
+    row_count: int
+    # What search finds it by: the sheet, its headers and its values. The
+    # table's chunk is this text.
+    description: str
+
+
 class Chunk(SQLModel, table=True):
-    """A run of text from exactly one page: the unit that is searched."""
+    """
+    A run of text from exactly one page, or the description of one extracted
+    table on a sheet: the unit that is searched.
+    """
 
     __table_args__ = (
         CheckConstraint(
             "start_offset >= 0 AND end_offset > start_offset", name="chunk_offsets_in_order"
+        ),
+        # A chunk belongs to exactly one page or one sheet (ADR 1), and a
+        # sheet's chunk is its extracted table's.
+        CheckConstraint(
+            "num_nonnulls(page_id, sheet_id) = 1 AND (sheet_id IS NULL) = (table_id IS NULL)",
+            name="chunk_on_a_page_or_a_sheet",
         ),
         CheckConstraint("language IN ('ar', 'en', 'mixed')", name="chunk_language_known"),
         # The full-text search of retrieval.
@@ -88,8 +151,15 @@ class Chunk(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
-    page_id: int = Field(foreign_key="page.id", ondelete="CASCADE", index=True)
-    # Character offsets into the page's text: text == page.text[start:end].
+    page_id: int | None = Field(default=None, foreign_key="page.id", ondelete="CASCADE", index=True)
+    sheet_id: int | None = Field(
+        default=None, foreign_key="sheet.id", ondelete="CASCADE", index=True
+    )
+    table_id: int | None = Field(
+        default=None, foreign_key="extracted_table.id", ondelete="CASCADE", index=True
+    )
+    # Character offsets into the page's text, text == page.text[start:end],
+    # or into the extracted table's description.
     start_offset: int
     end_offset: int
     text: str

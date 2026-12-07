@@ -131,7 +131,8 @@ posting the comment are ticket 14's.
 - **The support check judges the whole cited passage, not the snippet.** A
   citation carries the first 200 characters of its passage; the sentence
   may rest on the rest of it. The passage is found among the chunks of the
-  cited page by that start. One that is no longer there scores 0.
+  cited page by that start. One that is no longer there scores 0. A sheet
+  citation is the exception; see below.
 - **The chunks must have been indexed under the run's full-text
   configurations.** A run with `--full-text-arabic simple` against chunks
   indexed under `arabic` would parse questions one way and chunks the
@@ -207,8 +208,14 @@ posting the comment are ticket 14's.
   correctness judgement between real runs: Opus phrases the same answer
   differently each time. The second full run reused 16 judgements and
   asked 56.
-- **A sheet source can never be cited yet.** Citations carry a page; a
-  spreadsheet's sheet has no locator until spreadsheets are answered from.
+- **A sheet citation is judged on its snippet and its rows.** Its passage
+  is a query result, which is not stored, so the support check reads the
+  snippet (the computed figure, or where the rows came from) and the cited
+  rows read again from the table, at most 100. The locator is a range, not
+  the rows the query returned, so this is approximate: the judge sees rows
+  in the range that the query filtered out, and of a range of more than
+  100 rows only the first 100. A computed figure beyond the snippet's 200
+  characters is not seen.
 - **The full-text index check is a sample.** Five chunks of each language
   are indexed again; chunks whose words two configurations parse alike
   (figures, or words no stemmer changes) would let a wrong configuration

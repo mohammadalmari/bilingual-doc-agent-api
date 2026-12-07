@@ -70,6 +70,7 @@ the same database; `tests/core/test_production.py` does.
 | `reranker` | The stand-in re-ranker, for a test that calls the retrieval function |
 | `make_document` | Puts a document in as rows, a page per text, then chunks and embeds it with the real stages. For a test where the text matters, not the file |
 | `english_report` | The English fixture PDF put through the three real stages. Gives the document's id |
+| `regional_figures` | The fixture spreadsheet's sheets extracted into tables, chunked and embedded by the real stages. Gives the document's id |
 | `chat_model` (in `tests/answering/`) | The scripted chat model the app will use. Set its `script` |
 
 ### Models are stand-ins
@@ -105,11 +106,21 @@ document calls "1" is physical page 3, and one page is long enough to be
 cut into two chunks. It is the only kind of PDF that is committed: files
 of the corpus never are.
 
+### The fixture spreadsheet
+
+`tests/fixtures/regional-figures.xlsx`, written by
+`tests/fixtures/make_spreadsheet.py`, has three sheets: `Spending`, a
+title above an English table with an empty row in it and a figure stored
+as text; `المدن`, Arabic headers and Arabic-Indic digits; and `Notes`, one
+line of text and no table.
+
 ### What is reset after every test
 
 - Dependency overrides on the app.
 - Every row of every table, with one `TRUNCATE … RESTART IDENTITY CASCADE`.
-  Tables and indexes stay.
+  Tables and indexes stay, the extracted tables in the `extracted` schema
+  too: a test that lists them filters by its document's name, and
+  extracting a spreadsheet again replaces its own.
 
 ### Isolated from the machine
 

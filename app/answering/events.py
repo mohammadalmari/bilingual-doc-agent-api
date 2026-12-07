@@ -6,21 +6,36 @@ events, so a change here is a change for both. Each class is the `data` of
 one server-sent event; its `event` attribute is the event's name.
 """
 
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PageLocator(BaseModel):
     """A place in a PDF document: one page."""
 
-    # Sheets get a second locator type, told apart by this field (ADR 1).
+    # Told apart from a sheet locator by this field (ADR 1).
     type: Literal["page"] = "page"
     # The physical page, from 1: what a viewer opens.
     page: int
     # What the document calls that page, to show a person. None when the PDF
     # defines no labels.
     page_label: str | None
+
+
+class SheetLocator(BaseModel):
+    """A place in a spreadsheet document: rows of one sheet."""
+
+    type: Literal["sheet"] = "sheet"
+    # The sheet's name, as the workbook gives it.
+    sheet: str
+    # The rows, as the spreadsheet numbers them, both included. For an
+    # answer computed from a table (a total, a count), every row of it.
+    first_row: int
+    last_row: int
+
+
+type Locator = Annotated[PageLocator | SheetLocator, Field(discriminator="type")]
 
 
 class DocumentTitle(BaseModel):
@@ -36,7 +51,7 @@ class Citation(BaseModel):
     handle: str
     document_id: str
     document_title: DocumentTitle
-    locator: PageLocator
+    locator: Locator
     # The start of the cited passage, for a preview.
     snippet: str
 
@@ -60,7 +75,8 @@ class StatusEvent(BaseModel):
 
     event: ClassVar[str] = "status"
 
-    step: Literal["searching", "answering"]
+    # `querying`: a query is running over an extracted table.
+    step: Literal["searching", "querying", "answering"]
 
 
 class TokenEvent(BaseModel):

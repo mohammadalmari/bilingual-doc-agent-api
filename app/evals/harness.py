@@ -18,10 +18,10 @@ from dataclasses import dataclass
 from langchain_core.language_models import BaseChatModel
 from sqlalchemy import text
 
-from app.answering.events import Citation, ErrorEvent, FinalEvent, StatusEvent
+from app.answering.events import Citation, ErrorEvent, FinalEvent, PageLocator, StatusEvent
 from app.answering.service import answer_question, snippet
 from app.core.database import SessionFactory
-from app.evals.dataset import EvalItem, PageSource, Place
+from app.evals.dataset import EvalItem, PageSource, Place, SheetSource
 from app.evals.judge import Judge
 from app.evals.prices import Price
 from app.evals.report import ItemResult, ItemScores
@@ -29,7 +29,8 @@ from app.evals.scores import precision, recall
 from app.ingestion.embedder import Embedder
 from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import Reranker
-from app.retrieval.service import retrieve
+from app.retrieval.service import PageLocation, Passage, retrieve
+from app.tables.rows import SheetNotFoundError, SheetRows, sheet_rows
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +61,40 @@ class Run:
 
 
 def _place(citation: Citation) -> Place:
-    return PageSource(document=citation.document_id, page=citation.locator.page)
+    locator = citation.locator
+    if isinstance(locator, PageLocator):
+        return PageSource(document=citation.document_id, page=locator.page)
+    return SheetSource(document=citation.document_id, sheet=locator.sheet)
+
+
+def _passage_place(passage: Passage) -> Place:
+    location = passage.location
+    if isinstance(location, PageLocation):
+        return PageSource(document=passage.document_id, page=location.number)
+    return SheetSource(document=passage.document_id, sheet=location.sheet)
 
 
 def _distinct(places: Sequence[Place]) -> list[Place]:
     return list(dict.fromkeys(places))
+
+
+# The most cited rows of a sheet the judge is shown. A total cites the whole
+# table; its figure is in the snippet, and the rows are only context.
+SUPPORT_ROWS = 100
+
+
+def _rows_text(found: SheetRows) -> str:
+    """The cited rows as the judge reads them, one line each under the headers."""
+    headers = [column.header or column.name for column in found.table.columns]
+    lines = [f'Rows {found.first_row} to {found.last_row} of sheet "{found.table.sheet}":']
+    lines.append(" | ".join(["row", *headers]))
+    lines.extend(
+        " | ".join([str(number), *("" if value is None else str(value) for value in values)])
+        for number, values in found.rows
+    )
+    if found.truncated:
+        lines.append("…")
+    return "\n".join(lines)
 
 
 async def _passage_text(run: Run, citation: Citation) -> str | None:
@@ -72,12 +102,32 @@ async def _passage_text(run: Run, citation: Citation) -> str | None:
     The whole passage a citation stands for. A citation carries the start of
     its passage, not its text, so the passage is found among the chunks of
     the cited page by that start.
+
+    A sheet's passage is what a query returned, which is not stored. The
+    support check reads the start the citation carries (the computed figure,
+    or where the rows came from) and the cited rows themselves, read again
+    from the table: the snippet alone holds about one row.
     """
+    locator = citation.locator
+    if not isinstance(locator, PageLocator):
+        async with run.sessions() as session:
+            try:
+                found = await sheet_rows(
+                    session,
+                    citation.document_id,
+                    locator.sheet,
+                    locator.first_row,
+                    locator.last_row,
+                    limit=SUPPORT_ROWS,
+                )
+            except SheetNotFoundError:
+                return None
+        return f"{citation.snippet}\n\n{_rows_text(found)}"
     async with run.sessions() as session:
         connection = await session.connection()
         texts = await connection.scalars(
             _CHUNKS_ON_PAGE,
-            {"document_id": citation.document_id, "page": citation.locator.page},
+            {"document_id": citation.document_id, "page": locator.page},
         )
     return next((text_ for text_ in texts if snippet(text_) == citation.snippet), None)
 
@@ -117,7 +167,8 @@ async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool,
             threshold=run.threshold,
             configurations=run.configurations,
         ):
-            if isinstance(event, StatusEvent) and event.step == "answering":
+            # Writing a table's query is a call of the model too.
+            if isinstance(event, StatusEvent) and event.step in ("querying", "answering"):
                 asked_model = True
             elif isinstance(event, FinalEvent | ErrorEvent):
                 last = event
@@ -138,9 +189,7 @@ async def _retrieved(run: Run, item: EvalItem) -> list[Place]:
             configurations=run.configurations,
             limit=run.k,
         )
-    return _distinct(
-        [PageSource(document=passage.document_id, page=passage.page_number) for passage in passages]
-    )
+    return _distinct([_passage_place(passage) for passage in passages])
 
 
 def _tokens(final: FinalEvent | None, asked_model: bool) -> tuple[int | None, int | None]:

@@ -25,7 +25,13 @@ from app.evals.__main__ import main
 from app.evals.report import RunReport
 from app.retrieval.reranker import Reranker
 from tests.answering.conftest import Say, ScriptedChatModel
-from tests.helpers import ARABIC_REPORT, ENGLISH_REPORT, HashingEmbedder, OrderKeepingReranker
+from tests.helpers import (
+    ARABIC_REPORT,
+    ENGLISH_REPORT,
+    REGIONAL_FIGURES,
+    HashingEmbedder,
+    OrderKeepingReranker,
+)
 from tests.ingestion.sources import DOCUMENT, write_manifest
 
 # What the test price table charges the default chat model, per million
@@ -203,7 +209,11 @@ def evaluate(
     """
     manifest = write_manifest(
         tmp_path,
-        [{**DOCUMENT, "id": ENGLISH_REPORT.id}, {**DOCUMENT, "id": ARABIC_REPORT.id}],
+        [
+            {**DOCUMENT, "id": ENGLISH_REPORT.id},
+            {**DOCUMENT, "id": ARABIC_REPORT.id},
+            {**DOCUMENT, "id": REGIONAL_FIGURES.id, "kind": "spreadsheet"},
+        ],
     )
     prices = tmp_path / "prices.toml"
     prices.write_text(
