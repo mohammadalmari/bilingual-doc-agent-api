@@ -9,11 +9,13 @@ what it holds is covered by the [concepts](../concepts/index.md).
 | [Ingestion](ingestion.md) | The sources manifest and its download, the grader report, the corpus tables, the three stages (extract, chunk, embed) and the command that runs them, the embedding model |
 | [Retrieval](retrieval.md) | The retrieval function: vector and full-text search, their fusion, the re-ranker, the filters |
 | [Answering](answering.md) | `POST /questions`, the stream contract, the chat model interface, turning passage handles into citations |
+| [Evals](evals.md) | The eval dataset, the eval command, the scores, the pinned judge and its cache, the price table, the run file |
 
 A question passes through all three: ingestion filled the tables, retrieval
 finds passages in them, answering shows the passages to the chat model and
 streams the cited answer. [Citations](../concepts/citations.md) follows one
-citation through them.
+citation through them. [Evals](evals.md) asks the dataset's questions
+through the same answering function and scores what comes back.
 
 ## Adding a feature
 

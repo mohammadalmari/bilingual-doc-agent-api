@@ -1,0 +1,212 @@
+# The eval dataset: hand-written questions about the documents of the
+# sources manifest, and what a good answer to each looks like. Read by
+# `uv run python -m app.evals run`; see docs/features/evals.md.
+#
+# Each [[item]]:
+#
+#   id                a stable id; runs are compared item by item by it
+#   question          as a person would ask it
+#   expected_answer   what a correct answer says, in the question's language;
+#                     the judge compares the answer's meaning with it
+#   expected_sources  the sources a correct answer cites. Each is a list of
+#                     places, any one of which counts: the same passage in the
+#                     Arabic and the English edition of a report, say. A place
+#                     is { document = "<manifest id>", page = <physical page,
+#                     from 1> }, or { document = "...", sheet = "<name>" }.
+#                     Empty for a refusal.
+#   language          "ar" or "en": the language of the question, and so of the
+#                     answer. Checked against the question's own words.
+#   type              "fact", "number" (the answer is a figure), or "refusal"
+#                     (the documents do not answer it; the answer must say so)
+#   cross_language    true when asked in one language about a document that
+#                     exists only in the other. Default false.
+#
+# Changing an item, the judge or its rubric changes the scores it is compared
+# on: a pull request that does so needs a baseline reset (ADR 6).
+
+# --- English, answered from an English edition --------------------------------
+
+[[item]]
+id = "en-wdr-2026-1"
+question = "According to World Development Report 2026, why did an AI tool used to screen for a diabetes complication affecting the eyes reject many of the images nurses took?"
+expected_answer = "The lighting in the clinics did not match the lighting the model had been trained on, so it rejected more than 20 percent of the images."
+expected_sources = [
+    [{ document = "wb-wdr-2026-overview-en", page = 34 }, { document = "wb-wdr-2026-overview-ar", page = 28 }],
+]
+language = "en"
+type = "fact"
+
+[[item]]
+id = "en-wdr-2026-2"
+question = "What is Rwanda's government introducing in secondary schools, according to World Development Report 2026?"
+expected_answer = "AI-awareness modules in secondary schools."
+expected_sources = [
+    [{ document = "wb-wdr-2026-overview-en", page = 47 }, { document = "wb-wdr-2026-overview-ar", page = 41 }],
+]
+language = "en"
+type = "fact"
+
+[[item]]
+id = "en-wdr-2023-1"
+question = "How much does the international community spend each year, on average, for each refugee hosted in a low- or lower-middle-income country?"
+expected_answer = "About US$585 per refugee per year."
+expected_sources = [
+    [{ document = "wb-wdr-2023-overview-en", page = 30 }, { document = "wb-wdr-2023-overview-ar", page = 27 }],
+]
+language = "en"
+type = "number"
+
+[[item]]
+id = "en-wbl-2026-1"
+question = "In Women, Business and the Law 2026, which economy led global reform progress, and which restrictions on women's work did it remove?"
+expected_answer = "Egypt. It removed restrictions on women working at night and in jobs considered dangerous."
+expected_sources = [
+    [{ document = "wb-wbl-2026-executive-summary-en", page = 31 }, { document = "wb-wbl-2026-executive-summary-ar", page = 19 }],
+]
+language = "en"
+type = "fact"
+
+[[item]]
+id = "en-food-1"
+question = "How many cubic meters of renewable freshwater per person per year does the MENAAP region have?"
+expected_answer = "854 cubic meters per person per year, the lowest of any region."
+expected_sources = [
+    [{ document = "wb-food-security-jobs-overview-2026-en", page = 14 }, { document = "wb-food-security-jobs-overview-2026-ar", page = 13 }],
+]
+language = "en"
+type = "number"
+
+# --- Arabic, answered from an Arabic edition ----------------------------------
+
+[[item]]
+id = "ar-wdr-2026-1"
+question = "ما نسبة الوظائف الحالية في البلدان منخفضة ومتوسطة الدخل التي يمكن أتمتتها بالذكاء الاصطناعي التوليدي، وفقاً لتقرير عن التنمية في العالم 2026؟"
+expected_answer = "نحو 4.5% من الوظائف الحالية."
+expected_sources = [
+    [{ document = "wb-wdr-2026-overview-ar", page = 31 }, { document = "wb-wdr-2026-overview-en", page = 36 }],
+]
+language = "ar"
+type = "number"
+
+[[item]]
+id = "ar-wdr-2023-1"
+question = "بمَ تُلزم اتفاقية اللاجئين لعام 1951 الدولَ تجاه اللاجئين، بحسب تقرير عن التنمية في العالم 2023؟"
+expected_answer = "تُلزم الدول بتوفير الأمان للاجئين، وكذلك بإتاحة حصولهم على الوظائف والخدمات الأساسية."
+expected_sources = [
+    [{ document = "wb-wdr-2023-overview-ar", page = 28 }, { document = "wb-wdr-2023-overview-en", page = 31 }],
+]
+language = "ar"
+type = "fact"
+
+[[item]]
+id = "ar-wbl-2026-1"
+question = "ما الأسلوب الذي يعتمده تقرير المرأة وأنشطة الأعمال والقانون 2026 لزيادة قابلية المقارنة بين البيانات المتعلقة بتصورات تنفيذ القوانين؟"
+expected_answer = "أسلوب السيناريوهات القصيرة الافتراضية: يُطلب من الخبراء تقييم مجموعة منها قبل الإجابة عن أسئلة تنفيذ القوانين، لتوحيد الإطار المرجعي بين السياقات المختلفة."
+expected_sources = [
+    [{ document = "wb-wbl-2026-executive-summary-ar", page = 12 }, { document = "wb-wbl-2026-executive-summary-en", page = 23 }],
+]
+language = "ar"
+type = "fact"
+
+[[item]]
+id = "ar-wbl-2026-2"
+question = "في أي موضوع من موضوعات تقرير المرأة وأنشطة الأعمال والقانون 2026 لم تُسجَّل أي إصلاحات بين أكتوبر 2023 وأكتوبر 2025؟"
+expected_answer = "في موضوع الأصول."
+expected_sources = [
+    [{ document = "wb-wbl-2026-executive-summary-ar", page = 19 }, { document = "wb-wbl-2026-executive-summary-en", page = 29 }],
+]
+language = "ar"
+type = "fact"
+
+[[item]]
+id = "ar-food-1"
+question = "كم أنفقت بلدان منطقة الشرق الأوسط وشمال أفريقيا وأفغانستان وباكستان التي تتوفر عنها بيانات على دعم المستهلكين سنوياً خلال الفترة 2022–2023؟"
+expected_answer = "نحو 27.8 مليار دولار سنوياً، أنفقتها سبعة بلدان تتوفر عنها بيانات."
+expected_sources = [
+    [{ document = "wb-food-security-jobs-overview-2026-ar", page = 19 }, { document = "wb-food-security-jobs-overview-2026-en", page = 19 }],
+]
+language = "ar"
+type = "number"
+
+# --- Cross-language: English questions about an Arabic-only document ----------
+
+[[item]]
+id = "xl-climate-1"
+question = "In the Arab Republic of Egypt, what share of firms had invested in cooling technologies to adapt to rising temperatures?"
+expected_answer = "Only 9 percent of firms."
+expected_sources = [
+    [{ document = "wb-climate-risks-firms-menaap-overview-2026-ar", page = 16 }],
+]
+language = "en"
+type = "number"
+cross_language = true
+
+[[item]]
+id = "xl-climate-2"
+question = "When does the United Kingdom's carbon border adjustment mechanism take effect, according to the World Bank's MENAAP report on competing in the face of climate risks?"
+expected_answer = "In January 2027."
+expected_sources = [
+    [{ document = "wb-climate-risks-firms-menaap-overview-2026-ar", page = 17 }],
+]
+language = "en"
+type = "fact"
+cross_language = true
+
+[[item]]
+id = "xl-climate-3"
+question = "Which two MENAAP countries are expected to face high EU carbon border adjustment charges in the iron and steel sector?"
+expected_answer = "Algeria and Egypt."
+expected_sources = [
+    [{ document = "wb-climate-risks-firms-menaap-overview-2026-ar", page = 17 }],
+]
+language = "en"
+type = "fact"
+cross_language = true
+
+[[item]]
+id = "xl-climate-4"
+question = "By how much could Egypt's public revenues rise if it phased out fossil fuel subsidies and introduced a carbon tax, according to the report's simulations?"
+expected_answer = "By 4 to 5 percent of GDP."
+expected_sources = [
+    [{ document = "wb-climate-risks-firms-menaap-overview-2026-ar", page = 20 }],
+]
+language = "en"
+type = "number"
+cross_language = true
+
+# --- Refusals: no document answers these ---------------------------------------
+
+# Near miss: the food security report projects demand to 2050, not 2030.
+[[item]]
+id = "ref-en-1"
+question = "By what percentage is food demand in the MENAAP region projected to rise by 2030?"
+expected_answer = "The documents do not give a projection of food demand for 2030."
+expected_sources = []
+language = "en"
+type = "refusal"
+
+[[item]]
+id = "ref-en-2"
+question = "What was Jordan's annual consumer price inflation rate in 2025?"
+expected_answer = "The documents do not state Jordan's inflation rate."
+expected_sources = []
+language = "en"
+type = "refusal"
+
+# Near miss: the climate report gives this share for Egypt only.
+[[item]]
+id = "ref-ar-1"
+question = "ما نسبة الشركات في المغرب التي استثمرت في تقنيات التبريد للتكيف مع ارتفاع درجات الحرارة؟"
+expected_answer = "لا تذكر الوثائق هذه النسبة للمغرب."
+expected_sources = []
+language = "ar"
+type = "refusal"
+
+# Near miss: WDR 2023 is about migration but gives no count for Japan.
+[[item]]
+id = "ref-ar-2"
+question = "كم يبلغ عدد المهاجرين المقيمين في اليابان وفقاً لتقرير عن التنمية في العالم 2023؟"
+expected_answer = "لا يذكر التقرير عدد المهاجرين في اليابان."
+expected_sources = []
+language = "ar"
+type = "refusal"

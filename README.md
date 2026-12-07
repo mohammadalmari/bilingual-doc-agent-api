@@ -126,7 +126,12 @@ uv run pytest              # tests; add --cov for coverage and its minimum
 uv run alembic upgrade head  # apply the migrations to the database .env names
 uv run alembic check         # do the models and that database agree?
 uv run python -m app.ingestion sources  # regenerate sources/SOURCES.md after editing the manifest
+uv run python -m app.evals run  # score the answers on evals/dataset.toml; asks the hosted models, so it costs money
 ```
+
+The eval run needs the ingested corpus and the models the app answers with,
+and `ANTHROPIC_API_KEY` for its judge. See
+[docs/features/evals.md](docs/features/evals.md).
 
 The tests need a Postgres with pgvector too: `TEST_DATABASE_URL`, or
 `DATABASE_URL` when that is not set. They create a database of their own on
