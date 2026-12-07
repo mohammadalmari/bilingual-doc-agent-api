@@ -20,6 +20,12 @@ HEALTH = "/health"
 QUESTIONS = "/questions"
 DOCUMENTS = "/documents"
 
+
+def sheet_rows_path(document_id: str, sheet: str) -> str:
+    """Where the rows of a document's sheet are asked for."""
+    return f"{DOCUMENTS}/{document_id}/sheets/{sheet}/rows"
+
+
 # Nothing listens on port 1, so connecting is refused at once.
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://nobody@127.0.0.1:1/nowhere"
 
@@ -40,6 +46,16 @@ BROKEN_REPORT_PDF = Path(__file__).parent / "fixtures" / "broken-arabic-report.p
 BROKEN_REPORT = DocumentDetails(
     id="example-port-report-2021", title_ar="ميناء المدينة المثالية: التقرير السنوي لعام 2021"
 )
+
+# The fixture spreadsheet. tests/fixtures/make_spreadsheet.py wrote it and
+# says what is on which sheet and row.
+SPREADSHEET = Path(__file__).parent / "fixtures" / "regional-figures.xlsx"
+SPREADSHEET_TITLE = "Example Water Authority: regional figures 2023"
+REGIONAL_FIGURES = DocumentDetails(id="example-regional-figures-2023", title_en=SPREADSHEET_TITLE)
+# Its tables' names in the extracted schema, which a query names: the
+# document id and the sheet's place in the workbook.
+SPENDING_TABLE = "example_regional_figures_2023_sheet_1"
+CITIES_TABLE = "example_regional_figures_2023_sheet_2"
 
 # The full-text configurations the settings name by default, for tests that
 # call the chunk stage or the retrieval function themselves.

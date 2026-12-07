@@ -47,8 +47,9 @@ _NEAREST = text(
     SELECT chunk.id
     FROM embedding
     JOIN chunk ON chunk.id = embedding.chunk_id
-    JOIN page ON page.id = chunk.page_id
-    JOIN document ON document.id = page.document_id
+    LEFT JOIN page ON page.id = chunk.page_id
+    LEFT JOIN sheet ON sheet.id = chunk.sheet_id
+    JOIN document ON document.id = coalesce(page.document_id, sheet.document_id)
     WHERE embedding.model = :model
       AND (CAST(:document_ids AS text[]) IS NULL
            OR document.id = ANY(CAST(:document_ids AS text[])))
@@ -98,8 +99,9 @@ _MATCHING = text(
     SELECT chunk.id
     FROM question
     JOIN chunk ON chunk.search_vector @@ question.terms
-    JOIN page ON page.id = chunk.page_id
-    JOIN document ON document.id = page.document_id
+    LEFT JOIN page ON page.id = chunk.page_id
+    LEFT JOIN sheet ON sheet.id = chunk.sheet_id
+    JOIN document ON document.id = coalesce(page.document_id, sheet.document_id)
     WHERE (CAST(:document_ids AS text[]) IS NULL
            OR document.id = ANY(CAST(:document_ids AS text[])))
       AND (CAST(:published_from AS date) IS NULL
@@ -151,10 +153,13 @@ def search_terms(question: str) -> tuple[str, str]:
 _PASSAGES = text(
     """
     SELECT chunk.id, chunk.text, document.id, document.title_en, document.title_ar,
-           page.number, page.label
+           page.number, page.label, sheet.name, extracted_table.first_row,
+           extracted_table.last_row, extracted_table.id
     FROM chunk
-    JOIN page ON page.id = chunk.page_id
-    JOIN document ON document.id = page.document_id
+    LEFT JOIN page ON page.id = chunk.page_id
+    LEFT JOIN sheet ON sheet.id = chunk.sheet_id
+    JOIN document ON document.id = coalesce(page.document_id, sheet.document_id)
+    LEFT JOIN extracted_table ON extracted_table.id = chunk.table_id
     WHERE chunk.id = ANY(:chunk_ids)
     """
 )
@@ -171,6 +176,23 @@ class DateRange:
 
 
 @dataclass(frozen=True)
+class PageLocation:
+    """Where a passage of a PDF is: the physical page, from 1, and what the document calls it."""
+
+    number: int
+    label: str | None
+
+
+@dataclass(frozen=True)
+class SheetLocation:
+    """Where a passage of a spreadsheet is: a sheet, and its rows, both ends included."""
+
+    sheet: str
+    first_row: int
+    last_row: int
+
+
+@dataclass(frozen=True)
 class Passage:
     """A chunk as found for one question, with where it is from."""
 
@@ -179,13 +201,21 @@ class Passage:
     document_id: str
     title_en: str | None
     title_ar: str | None
-    # The physical page, from 1, and what the document calls it.
-    page_number: int
-    page_label: str | None
+    location: PageLocation | SheetLocation
     # What the re-ranker gave the passage for this question: higher is more
     # relevant. The scale is the re-ranker's own; bge-reranker-v2-m3 gives a
     # number between 0 and 1.
     score: float
+    # The extracted table the passage describes, for a table's chunk.
+    table_id: int | None = None
+
+    @property
+    def page_number(self) -> int | None:
+        return self.location.number if isinstance(self.location, PageLocation) else None
+
+    @property
+    def page_label(self) -> str | None:
+        return self.location.label if isinstance(self.location, PageLocation) else None
 
 
 async def retrieve(
@@ -260,9 +290,13 @@ async def retrieve(
             document_id=row[2],
             title_en=row[3],
             title_ar=row[4],
-            page_number=row[5],
-            page_label=row[6],
+            location=(
+                PageLocation(number=row[5], label=row[6])
+                if row[7] is None
+                else SheetLocation(sheet=row[7], first_row=row[8], last_row=row[9])
+            ),
             score=float(score),
+            table_id=row[10],
         )
         for row, score in zip(chosen, scores, strict=True)
     ]

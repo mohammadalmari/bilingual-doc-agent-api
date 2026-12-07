@@ -64,6 +64,7 @@ from app.ingestion.extract import extract  # noqa: E402
 from app.ingestion.models import Document  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.retrieval.reranker import get_reranker  # noqa: E402
+from app.tables.extract import extract_spreadsheet  # noqa: E402
 from tests.helpers import (  # noqa: E402
     ARABIC_REPORT,
     ARABIC_REPORT_PDF,
@@ -72,6 +73,8 @@ from tests.helpers import (  # noqa: E402
     ENGLISH_REPORT,
     ENGLISH_REPORT_PDF,
     FULL_TEXT,
+    REGIONAL_FIGURES,
+    SPREADSHEET,
     HashingEmbedder,
     OrderKeepingReranker,
     page_row,
@@ -363,6 +366,18 @@ async def broken_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
     await chunk(db, BROKEN_REPORT.id, configurations=FULL_TEXT)
     await embed(db, embedder, BROKEN_REPORT.id)
     return BROKEN_REPORT.id
+
+
+@pytest.fixture
+async def regional_figures(db: AsyncSession, embedder: HashingEmbedder) -> str:
+    """
+    The fixture spreadsheet, put through the three real stages: its sheets'
+    tables extracted, one chunk each, embedded. Gives the document's id.
+    """
+    await extract_spreadsheet(db, SPREADSHEET, REGIONAL_FIGURES)
+    await chunk(db, REGIONAL_FIGURES.id, configurations=FULL_TEXT)
+    await embed(db, embedder, REGIONAL_FIGURES.id)
+    return REGIONAL_FIGURES.id
 
 
 class MakeDocument(Protocol):

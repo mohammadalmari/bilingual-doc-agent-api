@@ -121,3 +121,8 @@ that has lost its database.
   container then runs the migrations before the API starts.
 - **The app does not check that pgvector is there at startup.** Only the
   connection is checked.
+- **`table_reader` belongs to the server, not the database.** Roles are
+  shared by every database of a server, so the migration that makes the
+  `extracted` schema creates the role only if it is missing, and its
+  downgrade does not drop it. The app's user must be able to `SET ROLE` to
+  it; see the README and [tables](../features/tables.md).

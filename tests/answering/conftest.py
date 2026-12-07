@@ -32,6 +32,11 @@ _PIECE = 7
 _SHOWN_PASSAGE = re.compile(r'<passage handle="([^"]+)">\n(.*?)\n</passage>', re.DOTALL)
 
 
+# How the app shows an extracted table when it asks for a query. The fake
+# answers such a prompt with its `sql`.
+_SHOWN_TABLE = re.compile(r'<table name="[^"]+">')
+
+
 def shown_passages(prompt: str) -> list[tuple[str, str]]:
     """The passages a prompt shows, as (handle, text), in order."""
     return [(str(handle), str(text)) for handle, text in _SHOWN_PASSAGE.findall(prompt)]
@@ -80,6 +85,9 @@ class ScriptedChatModel(BaseChatModel):
     # False for a model that reports neither token counts nor why it
     # stopped, as some local ones do not.
     reports: bool = True
+    # The query it writes when shown a table (the table path). None: a
+    # test that does not expect to be asked for one.
+    sql: str | None = None
     # Raised in place of replying.
     error: Exception | None = None
     # What the model was asked, one entry per call.
@@ -119,7 +127,13 @@ class ScriptedChatModel(BaseChatModel):
         if self.error is not None:
             raise self.error
 
-        reply = self.raw_reply if self.raw_reply is not None else self._reply(prompt)
+        if _SHOWN_TABLE.search(prompt):
+            assert self.sql is not None, "The model was asked for a query: script its `sql`"
+            reply = json.dumps({"sql": self.sql}, ensure_ascii=False)
+        elif self.raw_reply is not None:
+            reply = self.raw_reply
+        else:
+            reply = self._reply(prompt)
         # An empty reply is still one, empty, last piece.
         pieces = [reply[start : start + _PIECE] for start in range(0, len(reply), _PIECE)] or [""]
         for piece in pieces[:-1]:
@@ -141,10 +155,12 @@ class ScriptedChatModel(BaseChatModel):
     def _reply(self, prompt: str) -> str:
         shown = shown_passages(prompt)
         assert shown, "The scripted model found no passages in its prompt"
-        # This call's prompt is already counted: one means the first call.
+        # This call's prompt is already counted: one means the first call
+        # for an answer. A call for a table's query is not one.
+        answer_calls = sum(1 for asked in self.prompts if not _SHOWN_TABLE.search(asked))
         script = (
             self.script
-            if len(self.prompts) == 1
+            if answer_calls == 1
             else (self.retry_script if self.retry_script is not None else self.script)
         )
         sentences = []
@@ -156,7 +172,7 @@ class ScriptedChatModel(BaseChatModel):
             sentences.append({"text": say.text, "handles": [*cited, *say.handles]})
         # Not ASCII-escaped: Arabic goes out as Arabic, as it does from a model.
         answerable = self.answerable
-        if len(self.prompts) > 1 and self.retry_answerable is not None:
+        if answer_calls > 1 and self.retry_answerable is not None:
             answerable = self.retry_answerable
         reply = {"answerable": answerable, "sentences": sentences}
         return json.dumps(reply, ensure_ascii=False)

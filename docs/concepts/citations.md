@@ -4,7 +4,8 @@
 
 Every sentence of an answer carries citations: links to the document and
 the place in it that the sentence rests on. The place is a locator, which
-for a PDF is one page. The chat model never writes a document's name or a
+for a PDF is one page and for a spreadsheet a range of rows of one sheet.
+The chat model never writes a document's name or a
 page. It names passage handles, and the server turns each handle it
 actually showed into a citation.
 
@@ -33,6 +34,8 @@ physical number identifies the page (ADR 1).
 | A handle checked and turned into a citation | `_finish` and `_citation` in `app/answering/service.py` |
 | The citation's shape | `app/answering/events.py` |
 | Opening a citation: the document's pages and labels, and its file | `app/documents/`, `GET /documents/{id}` and `GET /documents/{id}/file` |
+| A sheet's table, its source rows, and a query's result as a passage | `app/tables/`, `_query_passage` in `app/answering/service.py` |
+| Opening a sheet citation: its rows | `GET /documents/{id}/sheets/{sheet}/rows` |
 
 ## How it works
 
@@ -42,10 +45,17 @@ physical number identifies the page (ADR 1).
 the PDF defines for it, if any. `chunk` cuts each page on its own, so a
 chunk has one page.
 
+A spreadsheet's sheet becomes a table whose rows keep the sheet row they
+came from, `source_row`. A table is one chunk on its sheet, covering all
+its rows ([tables](../features/tables.md)).
+
 ### For a question
 
 Retrieval returns passages, each with its chunk's text, the document's id
-and titles, and the page's number and label. Answering labels them `P1`,
+and titles, and the page's number and label, or the sheet and its rows.
+When the best passage is a table, answering first replaces it with the
+result of a query the model wrote over the table, under the same handle;
+the rows the result came from become the passage's rows. Answering labels them `P1`,
 `P2`, … and shows the model only `<passage handle="P1">` and the text.
 
 The model returns sentences, each with a list of handles. For each
@@ -75,8 +85,12 @@ the passage's start.
 - **A sentence with no surviving handle is not in the final answer**, even
   though its text was streamed. See
   [answering](../features/answering.md#the-stream-contract).
-- **`locator.type` is always `page` today.** Sheets add a second type;
-  a client should read the type before the fields.
+- **A locator has a `type`: `page` or `sheet`.** Read the type before
+  the fields. A sheet locator names the sheet and its first and last row,
+  as the sheet numbers them:
+  `{"type": "sheet", "sheet": "Spending", "first_row": 8, "last_row": 8}`.
+  A figure computed from a table (a total, an average) cites every row of
+  it. `GET /documents/{id}/sheets/{sheet}/rows` gives the rows.
 - **A citation says where the passage is, not that the sentence is
   true.** The model can cite a real passage for a claim the passage does
   not make. Checking that is the eval harness's job, not this code's.

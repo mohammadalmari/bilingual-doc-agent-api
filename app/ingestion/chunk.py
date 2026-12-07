@@ -1,6 +1,7 @@
 """
 Stage two: cut each page's text into chunks, tag each with its language and
-index it for full-text search.
+index it for full-text search. Each extracted table of a spreadsheet becomes
+one chunk too, of its description, so that search can find the table.
 
 A chunk never leaves its page (ADR 1), so a citation to a chunk is a
 citation to one page. A document with a page that failed its extraction
@@ -20,7 +21,7 @@ from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.grade import FAILING
-from app.ingestion.models import Chunk, Document, Page
+from app.ingestion.models import Chunk, Document, ExtractedTable, Page, Sheet
 from app.ingestion.text import (
     FullTextConfigurations,
     chunk_language,
@@ -244,8 +245,11 @@ async def _chunk_document(
         )
     ).all()
     page_ids = [page.id for page in pages]
+    sheet_ids = select(Sheet.id).where(Sheet.document_id == document_id)
     # The database cascades this to the chunks' embeddings.
-    await session.exec(delete(Chunk).where(col(Chunk.page_id).in_(page_ids)))
+    await session.exec(
+        delete(Chunk).where(col(Chunk.page_id).in_(page_ids) | col(Chunk.sheet_id).in_(sheet_ids))
+    )
 
     failing = [
         (page.number, page.extraction_grade) for page in pages if page.extraction_grade in FAILING
@@ -283,4 +287,37 @@ async def _chunk_document(
         made += len(rows)
         if headings:
             heading = headings[-1][1]
-    return made, []
+    return made + await _chunk_tables(session, document_id, configurations), []
+
+
+async def _chunk_tables(
+    session: AsyncSession, document_id: str, configurations: FullTextConfigurations
+) -> int:
+    """
+    One chunk per extracted table of the document: its description, which
+    already fits in one. The sheet's name is its heading.
+    """
+    tables = (
+        await session.exec(
+            select(ExtractedTable, Sheet)
+            .join(Sheet, col(Sheet.id) == col(ExtractedTable.sheet_id))
+            .where(ExtractedTable.document_id == document_id)
+            .order_by(col(Sheet.position))
+        )
+    ).all()
+    rows = [
+        {
+            "sheet_id": sheet.id,
+            "table_id": table.id,
+            "start_offset": 0,
+            "end_offset": len(table.description),
+            "text": table.description,
+            "heading": sheet.name,
+            "language": chunk_language(table.description),
+            "search_vector": search_vector(table.description, configurations),
+        }
+        for table, sheet in tables
+    ]
+    if rows:
+        await session.exec(insert(Chunk).values(rows))
+    return len(rows)

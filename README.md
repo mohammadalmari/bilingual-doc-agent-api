@@ -40,6 +40,16 @@ image is one; point `DATABASE_URL` at it. Installed is not enabled: run
 `CREATE EXTENSION vector` once in that database, before the migrations
 (see [docs/concepts/database.md](docs/concepts/database.md)).
 
+Questions about a spreadsheet's data run a query the chat model wrote, as
+the role `table_reader`, which can read the extracted tables and nothing
+else ([docs/features/tables.md](docs/features/tables.md)). The migrations
+create it when the user they run as may; otherwise they stop and print what
+a superuser must run. The user in `DATABASE_URL` must be able to `SET ROLE
+table_reader`: a superuser can; for any other user, as a superuser,
+`GRANT table_reader TO <user> WITH INHERIT FALSE, SET TRUE`. Without it a
+spreadsheet's questions are answered from the table's description only,
+and the log says why.
+
 A question needs something to answer from. The corpus is listed in the
 sources manifest, `sources/manifest.toml`, and the documents themselves
 are downloaded, never committed (see
@@ -187,7 +197,9 @@ What is configured, and what is not loosened:
   database and its tables, and `POSTGRES_PASSWORD` is its password. The
   superuser enables pgvector when the database is first created and then
   has no password: it is reachable only with
-  `docker compose exec db psql --username postgres`.
+  `docker compose exec db psql --username postgres`. `app` may also `SET
+  ROLE table_reader`, the role a model-written query runs as, and does not
+  inherit it.
 - **The proxy has no admin API** (`admin off`): it would listen on
   `localhost:2019`, with no login, in the network the API shares.
 - **Every package in the image is checked against a hash**: the lock's,
@@ -211,6 +223,14 @@ DATABASE_URL=postgresql://app:$POSTGRES_PASSWORD@localhost:5433/bilingual_doc_ag
 
 The tests and day-to-day development keep using the database `.env`
 names; the compose database is for running the app.
+
+A compose volume created before `table_reader` existed has no such role,
+since the init script runs only on an empty volume, and the migrations stop
+saying so. Create it once, then run the migrations again:
+
+```bash
+docker compose exec db psql --username postgres --dbname bilingual_doc_agent -c "CREATE ROLE table_reader NOLOGIN; GRANT table_reader TO app WITH INHERIT FALSE, SET TRUE;"
+```
 
 ### Running in production
 

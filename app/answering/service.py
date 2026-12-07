@@ -13,10 +13,20 @@ A question the documents do not answer ends in a `final` that is a refusal,
 from one of three places: no passage reaches the re-ranker threshold (the
 model is not called), the model says the passages do not answer it, or a
 sentence is still without a shown handle after one retry.
+
+The table path. When the best passage is an extracted table's, the question
+is taken to be one the table's data answers, a figure or a comparison: a
+fixed rule, until an agent chooses (ticket 17). A `status` (querying) comes
+between searching and answering. The model writes one query, `query_table`
+checks and runs it, and what it returns takes the table passage's place
+under the same handle, located at the rows it came from. A query that is
+refused or fails leaves the passages as they were, and the question is
+answered from them.
 """
 
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from dataclasses import replace
 from typing import Any, override
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -33,18 +43,34 @@ from app.answering.events import (
     DocumentTitle,
     ErrorEvent,
     FinalEvent,
+    Locator,
     PageLocator,
     Sentence,
+    SheetLocator,
     StatusEvent,
     TokenEvent,
     Usage,
 )
-from app.answering.prompt import ANSWER_SCHEMA, build_messages, build_retry
+from app.answering.prompt import (
+    ANSWER_SCHEMA,
+    QUERY_SCHEMA,
+    build_messages,
+    build_query_messages,
+    build_retry,
+    result_text,
+)
 from app.answering.refusal import refusal
 from app.ingestion.embedder import Embedder
 from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import Reranker
-from app.retrieval.service import Passage, retrieve
+from app.retrieval.service import Passage, SheetLocation, retrieve
+from app.tables.query import (
+    TableQueryFailedError,
+    TableQueryRejectedError,
+    catalogue_entry,
+    query_table,
+)
+from app.tables.rows import sheet_rows
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +112,21 @@ def snippet(text: str) -> str:
     return cut.rstrip() + "…"
 
 
+def _locator(passage: Passage) -> Locator:
+    location = passage.location
+    if isinstance(location, SheetLocation):
+        return SheetLocator(
+            sheet=location.sheet, first_row=location.first_row, last_row=location.last_row
+        )
+    return PageLocator(page=location.number, page_label=location.label)
+
+
 def _citation(handle: str, passage: Passage) -> Citation:
     return Citation(
         handle=handle,
         document_id=passage.document_id,
         document_title=DocumentTitle(en=passage.title_en, ar=passage.title_ar),
-        locator=PageLocator(page=passage.page_number, page_label=passage.page_label),
+        locator=_locator(passage),
         snippet=snippet(passage.text),
     )
 
@@ -262,6 +297,57 @@ async def _ask_model(
     answer.usage = reply.usage()
 
 
+class _ModelQuery(BaseModel):
+    """The model's query for the table path, as QUERY_SCHEMA describes it."""
+
+    sql: str
+
+
+# How many of a table's rows the model is shown to write its query from.
+SAMPLE_ROWS = 5
+
+
+async def _query_passage(
+    question: str, passage: Passage, session: AsyncSession, chat_model: BaseChatModel
+) -> tuple[Passage | None, Usage | None]:
+    """
+    The table path for one table passage: the passage of what the model's
+    query returned, located at its rows, and what the model's call counted.
+    None for a query that was refused or failed, which is logged.
+    """
+    if passage.table_id is None:  # pragma: no cover - only a table passage comes here
+        return None, None
+    table = await catalogue_entry(session, passage.table_id)
+    if table is None:
+        # Re-ingested since the search; the passage stands as it is.
+        return None, None
+    first_rows = await sheet_rows(
+        session, table.document_id, table.sheet, table.first_row, table.last_row, limit=SAMPLE_ROWS
+    )
+    # Not held open while the model writes.
+    await session.rollback()
+
+    reply = _Reply()
+    structured = chat_model.with_structured_output(QUERY_SCHEMA, method="json_schema")
+    latest: object = None
+    messages = build_query_messages(question, table, first_rows)
+    async for partial in structured.astream(messages, config={"callbacks": [reply]}):
+        # Only the whole query is of use; it is not streamed.
+        latest = partial
+    if (reason := reply.stopped_short()) is not None:
+        raise _StoppedShortError(reason)
+    statement = _ModelQuery.model_validate(latest).sql
+    try:
+        # Only the table the model was shown: the locator is that table's.
+        result = await query_table(session, statement, only=table.name)
+    except (TableQueryRejectedError, TableQueryFailedError) as failure:
+        # The model's query, not the person's question: logged in full.
+        logger.warning("The table query was not run (%s): %s", failure, statement)
+        return None, reply.usage()
+    located = SheetLocation(sheet=table.sheet, first_row=result.first_row, last_row=result.last_row)
+    return replace(passage, text=result_text(result), location=located), reply.usage()
+
+
 def _total(usages: Sequence[Usage | None]) -> Usage | None:
     """What every call counted, or None if one of them did not count."""
     if any(usage is None for usage in usages):
@@ -307,12 +393,22 @@ async def answer_question(
             yield refusal(question)
             return
 
+        usages: list[Usage | None] = []
+        best_handle, best = next(iter(passages.items()))
+        if best.table_id is not None:
+            # The table path: the best passage is an extracted table's.
+            yield StatusEvent(step="querying")
+            queried, usage = await _query_passage(question, best, session, chat_model)
+            usages.append(usage)
+            if queried is not None:
+                passages = {**passages, best_handle: queried}
+
         yield StatusEvent(step="answering")
         messages = build_messages(question, passages)
         answer = _AnswerInProgress(passages)
         async for event in _ask_model(chat_model, messages, answer):
             yield event
-        usages = [answer.usage]
+        usages.append(answer.usage)
 
         if answer.answerable and not answer.supported and answer.output is not None:
             # One retry (ADR 2). Not streamed: its text would be added to

@@ -23,13 +23,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.settings import Settings
 from app.ingestion.__main__ import main
-from app.ingestion.models import Chunk, Document, Embedding, Page
+from app.ingestion.models import Chunk, Document, Embedding, ExtractedTable, Page
 from app.retrieval.service import DateRange, retrieve
 from tests.helpers import (
     ARABIC_REPORT_PDF,
     BROKEN_REPORT_PDF,
     ENGLISH_REPORT_PDF,
     FULL_TEXT,
+    SPREADSHEET,
     HashingEmbedder,
     OrderKeepingReranker,
 )
@@ -97,7 +98,9 @@ def _command(
     return Command(write_manifest(tmp_path, documents), settings, web)
 
 
-async def _count(db: AsyncSession, table: type[Document | Page | Chunk | Embedding]) -> int:
+async def _count(
+    db: AsyncSession, table: type[Document | Page | Chunk | Embedding | ExtractedTable]
+) -> int:
     return (await db.exec(select(func.count()).select_from(table))).one()
 
 
@@ -597,18 +600,17 @@ async def test_ingest_refuses_a_file_that_changed_since_it_was_downloaded_and_st
     assert await _count(db, Document) == 0
 
 
-async def test_a_spreadsheet_is_registered_with_its_details_and_no_pages(
+async def test_a_spreadsheet_s_tables_are_extracted_chunked_and_embedded_with_its_details(
     db: AsyncSession,
     tmp_path: Path,
     sources_settings: Settings,
     web: FakeWeb,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    workbook = Workbook()
-    path = tmp_path / "visitors.xlsx"
-    workbook.save(path)
-    sheet = listed("visitors-2023", path, kind="spreadsheet", publication_date=date(2024, 1, 31))
-    web.serve(str(sheet["origin_url"]), path.read_bytes())
+    sheet = listed(
+        "visitors-2023", SPREADSHEET, kind="spreadsheet", publication_date=date(2024, 1, 31)
+    )
+    web.serve(str(sheet["origin_url"]), SPREADSHEET.read_bytes())
     run = _command(tmp_path, sources_settings, web, [sheet])
     await run("download")
     capsys.readouterr()
@@ -620,8 +622,13 @@ async def test_a_spreadsheet_is_registered_with_its_details_and_no_pages(
     assert document.title_ar == sheet["title_ar"]
     assert document.publication_date == date(2024, 1, 31)
     assert await _count(db, Page) == 0
+    # The two sheets with a table; the third has one line of text.
+    assert await _count(db, ExtractedTable) == 2
+    assert await _count(db, Chunk) == 2
+    assert await _count(db, Embedding) == 2
     assert capsys.readouterr().out.splitlines()[0] == (
-        "visitors-2023: registered, its tables are not read yet"
+        'visitors-2023: 3 sheets, 2 tables (sheet "Notes" has no table: '
+        "no row has two or more filled cells)"
     )
 
 

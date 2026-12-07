@@ -11,8 +11,10 @@ whose text extracts badly out of the corpus (ADR 8).
   generated from it, `sources/SOURCES.md`.
 - The downloaded documents, in `data/raw/` (`FASTAPI_SOURCES_DIR`), which
   version control ignores.
-- The tables `document`, `page`, `chunk` and `embedding`. Only ingestion
-  writes them.
+- The tables `document`, `page`, `sheet`, `extracted_table`, `chunk` and
+  `embedding`. Only ingestion writes them. A spreadsheet's sheets, their
+  extracted tables and the catalogue are [tables](tables.md)' to read and
+  explain; their models are here with the rest.
 - The ingestion command, `python -m app.ingestion`. It has no routes:
   documents are ingested by a person at a shell, not over HTTP.
 - The embedder, the one object that runs the embedding model.
@@ -23,14 +25,14 @@ whose text extracts badly out of the corpus (ADR 8).
 
 | Module | Holds |
 | ------ | ----- |
-| `models.py` | The four tables |
+| `models.py` | The corpus tables |
 | `manifest.py` | The sources manifest: reading and checking it, and the sources list made from it |
 | `download.py` | The download step: each document from the mirror or its origin, kept only if its checksum is the manifest's |
-| `corpus.py` | The manifest's documents graded (the grader report) and ingested, and a spreadsheet registered |
+| `corpus.py` | The manifest's documents graded (the grader report) and ingested: a PDF through the three stages, a spreadsheet through `extract_spreadsheet` (in `app/tables/`), then `chunk` and `embed` |
 | `extract.py` | Stage one: a PDF into a document row and a row per page, each page graded |
 | `grade.py` | The extraction grade of a page: `grade_page`, a pure function |
 | `text.py` | Text as search sees it: `normalise`, `split_scripts`, `chunk_language`, `FullTextConfigurations`. Retrieval uses the same ones |
-| `chunk.py` | Stage two: each page's text into chunks, each tagged with its language and indexed for full-text search |
+| `chunk.py` | Stage two: each page's text into chunks, and each extracted table into one chunk, each tagged with its language and indexed for full-text search |
 | `embed.py` | Stage three: an embedding for each chunk that has none under the model in use |
 | `embedder.py` | The `Embedder` interface, the sentence-transformers one, `EmbedderDep` |
 | `__main__.py` | The command: one sub-command per stage |
@@ -99,7 +101,9 @@ uv run python -m app.ingestion sources    # write sources/SOURCES.md
   how many pass. A PDF that cannot be opened fails as `not a readable
   PDF`. It reads the files only: nothing is stored.
 - `ingest` puts each PDF through `extract`, `chunk` and `embed` with the
-  details the manifest gives, and registers each spreadsheet. It checks
+  details the manifest gives, and each spreadsheet through
+  `extract_spreadsheet`, `chunk` and `embed`; a spreadsheet's line says how
+  many sheets and tables it has, and why a sheet has none. It checks
   every file's checksum first and stores nothing if one is missing or
   changed. Its last line says how many embeddings it made and on which
   device (`812 embeddings, on mps:0`).
@@ -179,12 +183,33 @@ change together with `models.py`.
 
 | Field | Notes |
 | ----- | ----- |
-| `page_id` | Exactly one page (ADR 1). Deleting a page deletes its chunks |
-| `start_offset`, `end_offset` | Character offsets: `text` is `page.text[start_offset:end_offset]` |
+| `page_id`, `sheet_id` | Exactly one of the two (ADR 1, a check constraint). Deleting a page or a sheet deletes its chunks |
+| `table_id` | The extracted table a sheet's chunk describes; set exactly when `sheet_id` is |
+| `start_offset`, `end_offset` | Character offsets: `text` is `page.text[start_offset:end_offset]`. For a table's chunk, the whole description |
 | `text` | |
 | `heading` | The nearest heading at or before the chunk, possibly from an earlier page |
 | `language` | `ar`, `en` or `mixed` (a check constraint), by the script of its words: mixed when each script has at least a fifth of them. A chunk with no words, only figures, is `en` |
 | `search_vector` | The normalised text as full-text search sees it: its Arabic words under the Arabic configuration, the rest under the English one. Written by the chunk stage, in SQL |
+
+`sheet`
+
+| Field | Notes |
+| ----- | ----- |
+| `document_id` | Deleting a document deletes its sheets |
+| `name` | The sheet's name in the workbook. Unique per document |
+| `position` | From 1, in the workbook's order. Unique per document |
+
+`extracted_table`, the table catalogue
+
+| Field | Notes |
+| ----- | ----- |
+| `document_id`, `sheet_id` | One table per sheet at most. Deleting the sheet deletes the row; the table in `extracted` is dropped by extraction |
+| `name` | The table's name in the `extracted` schema |
+| `columns` | JSON: each column's name, the header it came from, and its type |
+| `first_row`, `last_row`, `row_count` | The sheet rows the table's rows came from, and how many |
+| `description` | What search and the model read of the table; its chunk's text |
+
+See [tables](tables.md) for how they are made.
 
 `embedding`
 
@@ -197,8 +222,10 @@ Indexes:
 
 - `page (document_id, number)`, unique: one row per physical page, and
   the lookup of a document's pages in order.
-- `chunk (page_id)`: the chunks of a page, for replacing them and for the
-  cascade.
+- `chunk (page_id)` and `chunk (sheet_id)`: the chunks of a page or a
+  sheet, for replacing them and for the cascade.
+- `sheet (document_id, name)` and `sheet (document_id, position)`, unique;
+  `extracted_table (sheet_id)` and `extracted_table (name)`, unique.
 - `chunk (search_vector)` with GIN: the full-text search of
   [retrieval](retrieval.md).
 - `embedding (vector)` with HNSW and cosine distance, **only for rows
@@ -206,10 +233,8 @@ Indexes:
   retrieval. One index per model, because vectors of two models must not
   be neighbours in one graph (ADR 4).
 
-Sheets, which the spec's data model has, are not here yet: they are left
-to the ticket that first uses them. A spreadsheet in the manifest is
-**registered**: a `document` row of kind `spreadsheet` with its details
-and no pages, so nothing of it is searched yet.
+A spreadsheet's `document` row has kind `spreadsheet` and no pages: its
+text is in its sheets' tables.
 
 ## Normalisation
 
@@ -254,8 +279,8 @@ pages are stored with their grades, so what failed can be looked up, but
 ## Rules that are easy to break
 
 - **A document's id is the manifest's id, and ingesting it again keeps
-  it.** `extract` and `register` update the row in place and replace its
-  pages, so citations and eval items still point at it; other documents
+  it.** `extract` and `extract_spreadsheet` update the row in place and
+  replace its pages or sheets, so citations and eval items still point at it; other documents
   are not read or written.
 - **The publication date comes from the manifest**, never from the
   document. It is what retrieval's date range filters on.
@@ -501,7 +526,8 @@ Each script wrote its files and says what is on which page.
   a manifest of the fixture PDFs, with the internet replaced by an
   `httpx.MockTransport` that serves them: a checksum mismatch, a mirror
   folder and a mirror address, the grader report, re-ingesting one
-  document beside another, the date filter, a spreadsheet registered.
+  document beside another, the date filter, a spreadsheet ingested into
+  its tables, chunks and embeddings.
 
 The embedding model is replaced by a deterministic one
 (`HashingEmbedder` in `tests/helpers.py`). No test loads the real model.

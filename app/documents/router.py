@@ -1,11 +1,11 @@
 """The source document endpoints: a corpus document's file and its details."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from asyncer import asyncify
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.database import SessionDep, get_session
@@ -16,10 +16,12 @@ from app.documents.service import (
     page_labels,
     source_file,
 )
+from app.tables.rows import CellValue, SheetNotFoundError, sheet_rows
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 _NOT_FOUND = "No document of the corpus has this id"
+_NO_SHEET = "The document has no sheet of this name with a table"
 
 # Closed once the route returns, not once the response is sent: a file can
 # take minutes to send, and a viewer asks for many ranges at once, which
@@ -105,4 +107,86 @@ async def get_document_file(
         filename=file.file_name,
         # Shown in the browser rather than saved.
         content_disposition_type="inline",
+    )
+
+
+class RowRange(BaseModel):
+    """A sheet locator's rows, as the spreadsheet numbers them, both included."""
+
+    first_row: int = Field(ge=1)
+    last_row: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if self.last_row < self.first_row:
+            raise ValueError("last_row comes before first_row")
+        return self
+
+
+class ColumnDetails(BaseModel):
+    # Its name in the extracted table, which a query uses.
+    name: str
+    # The header the sheet gives it, Arabic or English as written; empty
+    # when it has none.
+    header: str
+    # numeric, date, timestamp or text.
+    type: str
+
+
+class SheetRow(BaseModel):
+    # The row's number in the sheet.
+    source_row: int
+    # In the order of the columns: numbers as numbers, dates as ISO text.
+    values: list[CellValue]
+
+
+class SheetRows(BaseModel):
+    document_id: str
+    sheet: str
+    # The range asked for, cut to the rows the table has.
+    first_row: int
+    last_row: int
+    columns: list[ColumnDetails]
+    rows: list[SheetRow]
+    # True when the range has more rows than were returned.
+    truncated: bool
+
+
+@router.get("/{document_id}/sheets/{sheet}/rows")
+async def get_sheet_rows(
+    document_id: str,
+    sheet: str,
+    rows: Annotated[RowRange, Query()],
+    session: SessionDep,
+) -> SheetRows:
+    """
+    The rows a sheet locator points at: the extracted table of the named
+    sheet, from `first_row` to `last_row` (both included, as the
+    spreadsheet numbers its rows), with each column's sheet header.
+
+    Rows of the range that are empty in the sheet are not in the table and
+    are not returned. At most 500 rows are returned; `truncated` says there
+    were more.
+
+    404 when no document of the corpus has this id, or it has no sheet of
+    this name with a table. 422 when the range is not one.
+    """
+    try:
+        document = await find_document(session, document_id)
+        found = await sheet_rows(session, document.id, sheet, rows.first_row, rows.last_row)
+    except DocumentNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND) from error
+    except SheetNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _NO_SHEET) from error
+    return SheetRows(
+        document_id=document.id,
+        sheet=found.table.sheet,
+        first_row=found.first_row,
+        last_row=found.last_row,
+        columns=[
+            ColumnDetails(name=column.name, header=column.header, type=column.type)
+            for column in found.table.columns
+        ],
+        rows=[SheetRow(source_row=number, values=values) for number, values in found.rows],
+        truncated=found.truncated,
     )
