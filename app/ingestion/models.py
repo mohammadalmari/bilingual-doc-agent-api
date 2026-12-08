@@ -108,23 +108,38 @@ class ExtractedTable(SQLModel, table=True):
     __tablename__ = "extracted_table"
     __table_args__ = (
         CheckConstraint("first_row >= 1 AND last_row >= first_row", name="table_rows_in_order"),
+        # A table is on a spreadsheet's sheet or on a PDF's page, and a page
+        # can hold several, told apart by their place on it.
+        CheckConstraint(
+            "num_nonnulls(sheet_id, page_id) = 1 AND (page_id IS NULL) = (page_position IS NULL)",
+            name="table_on_a_sheet_or_a_page",
+        ),
+        UniqueConstraint("page_id", "page_position", name="table_once_per_page_position"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
     document_id: str = Field(foreign_key="document.id", ondelete="CASCADE", index=True)
     # The sheet its rows were read from: with the row range, its locator.
-    sheet_id: int = Field(foreign_key="sheet.id", ondelete="CASCADE", unique=True)
+    sheet_id: int | None = Field(
+        default=None, foreign_key="sheet.id", ondelete="CASCADE", unique=True
+    )
+    # Or the PDF page it was found on, which is its locator, and its place
+    # among that page's tables, from 1. No index of its own: the unique
+    # constraint starts with it.
+    page_id: int | None = Field(default=None, foreign_key="page.id", ondelete="CASCADE")
+    page_position: int | None = None
     # Its name in the `extracted` schema, which a query names it by.
     name: str = Field(unique=True)
     # Each column in order, as {"name", "header", "type"}: its sanitised
     # name in the table, the header the sheet gives it (Arabic or English,
     # as written), and its SQL type. `source_row` is not listed.
     columns: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
-    # The sheet rows its rows came from, as the spreadsheet numbers them.
+    # The rows its rows came from: as the spreadsheet numbers them, or for
+    # a PDF table, as the table finder does, from 1.
     first_row: int
     last_row: int
     row_count: int
-    # What search finds it by: the sheet, its headers and its values. The
+    # What search finds it by: its sheet or page, headers and values. The
     # table's chunk is this text.
     description: str
 
@@ -132,17 +147,18 @@ class ExtractedTable(SQLModel, table=True):
 class Chunk(SQLModel, table=True):
     """
     A run of text from exactly one page, or the description of one extracted
-    table on a sheet: the unit that is searched.
+    table on a sheet or a page: the unit that is searched.
     """
 
     __table_args__ = (
         CheckConstraint(
             "start_offset >= 0 AND end_offset > start_offset", name="chunk_offsets_in_order"
         ),
-        # A chunk belongs to exactly one page or one sheet (ADR 1), and a
-        # sheet's chunk is its extracted table's.
+        # A chunk belongs to exactly one page or one sheet (ADR 1). A sheet's
+        # chunk is its extracted table's; a page's is its text's or one of
+        # its tables'.
         CheckConstraint(
-            "num_nonnulls(page_id, sheet_id) = 1 AND (sheet_id IS NULL) = (table_id IS NULL)",
+            "num_nonnulls(page_id, sheet_id) = 1 AND (sheet_id IS NULL OR table_id IS NOT NULL)",
             name="chunk_on_a_page_or_a_sheet",
         ),
         CheckConstraint("language IN ('ar', 'en', 'mixed')", name="chunk_language_known"),
@@ -159,7 +175,7 @@ class Chunk(SQLModel, table=True):
         default=None, foreign_key="extracted_table.id", ondelete="CASCADE", index=True
     )
     # Character offsets into the page's text, text == page.text[start:end],
-    # or into the extracted table's description.
+    # or, for a table's chunk, into the extracted table's description.
     start_offset: int
     end_offset: int
     text: str

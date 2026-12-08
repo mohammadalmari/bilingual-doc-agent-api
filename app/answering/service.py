@@ -19,7 +19,8 @@ is taken to be one the table's data answers, a figure or a comparison: a
 fixed rule, until an agent chooses (ticket 17). A `status` (querying) comes
 between searching and answering. The model writes one query, `query_table`
 checks and runs it, and what it returns takes the table passage's place
-under the same handle, located at the rows it came from. A query that is
+under the same handle, located at the rows it came from: a spreadsheet
+table's at its sheet and those rows, a PDF table's at its page. A query that is
 refused or fails leaves the passages as they were, and the question is
 answered from them.
 """
@@ -70,7 +71,7 @@ from app.tables.query import (
     catalogue_entry,
     query_table,
 )
-from app.tables.rows import sheet_rows
+from app.tables.rows import table_rows
 
 logger = logging.getLogger(__name__)
 
@@ -321,8 +322,8 @@ async def _query_passage(
     if table is None:
         # Re-ingested since the search; the passage stands as it is.
         return None, None
-    first_rows = await sheet_rows(
-        session, table.document_id, table.sheet, table.first_row, table.last_row, limit=SAMPLE_ROWS
+    first_rows = await table_rows(
+        session, table, table.first_row, table.last_row, limit=SAMPLE_ROWS
     )
     # Not held open while the model writes.
     await session.rollback()
@@ -344,7 +345,12 @@ async def _query_passage(
         # The model's query, not the person's question: logged in full.
         logger.warning("The table query was not run (%s): %s", failure, statement)
         return None, reply.usage()
-    located = SheetLocation(sheet=table.sheet, first_row=result.first_row, last_row=result.last_row)
+    # A PDF table's rows are all on its page, where its passage already is.
+    located = (
+        SheetLocation(sheet=table.sheet, first_row=result.first_row, last_row=result.last_row)
+        if table.sheet is not None
+        else passage.location
+    )
     return replace(passage, text=result_text(result), location=located), reply.usage()
 
 

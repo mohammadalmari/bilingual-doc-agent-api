@@ -75,6 +75,8 @@ from tests.helpers import (  # noqa: E402
     FULL_TEXT,
     REGIONAL_FIGURES,
     SPREADSHEET,
+    TABLES_REPORT,
+    TABLES_REPORT_PDF,
     HashingEmbedder,
     OrderKeepingReranker,
     page_row,
@@ -378,6 +380,18 @@ async def regional_figures(db: AsyncSession, embedder: HashingEmbedder) -> str:
     await chunk(db, REGIONAL_FIGURES.id, configurations=FULL_TEXT)
     await embed(db, embedder, REGIONAL_FIGURES.id)
     return REGIONAL_FIGURES.id
+
+
+@pytest.fixture
+async def tables_report(db: AsyncSession, embedder: HashingEmbedder) -> str:
+    """
+    The fixture PDF with ruled tables, through the three real stages: its
+    pages chunked and each table extracted, one chunk each. Gives its id.
+    """
+    await extract(db, TABLES_REPORT_PDF, TABLES_REPORT)
+    await chunk(db, TABLES_REPORT.id, configurations=FULL_TEXT)
+    await embed(db, embedder, TABLES_REPORT.id)
+    return TABLES_REPORT.id
 
 
 class MakeDocument(Protocol):

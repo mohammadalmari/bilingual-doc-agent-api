@@ -36,7 +36,9 @@ it to the development database.
 The corpus is listed in `sources/manifest.toml`. `sources/SOURCES.md` is
 generated from it: after editing the manifest, run `uv run python -m
 app.ingestion sources`; never edit the list by hand. Downloaded documents
-(`data/raw/`) are never committed.
+(`data/raw/`) are never committed. `uv run python -m app.ingestion
+review-tables` writes a page for checking the PDFs' tables by hand to
+`data/review/` (not committed).
 
 The eval items are in `evals/dataset.toml`. `uv run python -m app.evals run`
 scores the answering function on them and writes a run file under

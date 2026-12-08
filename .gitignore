@@ -29,6 +29,9 @@ data/raw/
 # Eval runs and the judge's cache are written by the eval command
 data/evals/
 
+# The PDF table review page is written by the ingestion command
+data/review/
+
 # Editors / OS
 .vscode/
 .idea/

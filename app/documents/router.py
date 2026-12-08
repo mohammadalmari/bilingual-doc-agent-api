@@ -180,7 +180,8 @@ async def get_sheet_rows(
         raise HTTPException(status.HTTP_404_NOT_FOUND, _NO_SHEET) from error
     return SheetRows(
         document_id=document.id,
-        sheet=found.table.sheet,
+        # The entry was found by this name, so it is the sheet's own.
+        sheet=sheet,
         first_row=found.first_row,
         last_row=found.last_row,
         columns=[

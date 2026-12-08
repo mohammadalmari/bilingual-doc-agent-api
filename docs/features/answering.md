@@ -64,8 +64,8 @@ no `answering` step.
 ## The table path
 
 When the best passage after re-ranking (the one labelled `P1`) is a
-table's chunk, a spreadsheet's sheet, the answer is computed from the
-table rather than read from its description (ADR 3,
+table's chunk, a spreadsheet's sheet or a table on a PDF page, the answer
+is computed from the table rather than read from its description (ADR 3,
 [tables](tables.md)):
 
 1. `status` `querying`. The model is shown the question, the table's
@@ -74,7 +74,8 @@ table rather than read from its description (ADR 3,
 2. `query_table` checks and runs it, as the role `table_reader`.
 3. The result becomes the passage's text, under the same handle, and the
    rows it came from its locator: the rows themselves when the query
-   returned rows of the table, every row when it computed a value.
+   returned rows of the table, every row when it computed a value. A PDF
+   table's locator stays its page.
 4. The answer is asked for as usual, from the passages with the table's
    replaced.
 

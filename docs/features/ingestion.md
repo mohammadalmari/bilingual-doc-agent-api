@@ -101,7 +101,8 @@ uv run python -m app.ingestion sources    # write sources/SOURCES.md
   how many pass. A PDF that cannot be opened fails as `not a readable
   PDF`. It reads the files only: nothing is stored.
 - `ingest` puts each PDF through `extract`, `chunk` and `embed` with the
-  details the manifest gives, and each spreadsheet through
+  details the manifest gives (a PDF's line says how many tables it has,
+  when it has any), and each spreadsheet through
   `extract_spreadsheet`, `chunk` and `embed`; a spreadsheet's line says how
   many sheets and tables it has, and why a sheet has none. It checks
   every file's checksum first and stores nothing if one is missing or
@@ -184,7 +185,7 @@ change together with `models.py`.
 | Field | Notes |
 | ----- | ----- |
 | `page_id`, `sheet_id` | Exactly one of the two (ADR 1, a check constraint). Deleting a page or a sheet deletes its chunks |
-| `table_id` | The extracted table a sheet's chunk describes; set exactly when `sheet_id` is |
+| `table_id` | The extracted table the chunk describes: always set for a sheet's chunk, and for a page's chunk only when it is a PDF table's |
 | `start_offset`, `end_offset` | Character offsets: `text` is `page.text[start_offset:end_offset]`. For a table's chunk, the whole description |
 | `text` | |
 | `heading` | The nearest heading at or before the chunk, possibly from an earlier page |
@@ -204,9 +205,10 @@ change together with `models.py`.
 | Field | Notes |
 | ----- | ----- |
 | `document_id`, `sheet_id` | One table per sheet at most. Deleting the sheet deletes the row; the table in `extracted` is dropped by extraction |
+| `page_id`, `page_position` | Or the PDF page the table is on, and its place among that page's tables, from 1. Exactly one of `sheet_id` and `page_id` is set (a check constraint). Deleting the page deletes the row |
 | `name` | The table's name in the `extracted` schema |
 | `columns` | JSON: each column's name, the header it came from, and its type |
-| `first_row`, `last_row`, `row_count` | The sheet rows the table's rows came from, and how many |
+| `first_row`, `last_row`, `row_count` | The rows the table's rows came from, as the sheet numbers them or, for a PDF table, as the table finder does, and how many |
 | `description` | What search and the model read of the table; its chunk's text |
 
 See [tables](tables.md) for how they are made.
@@ -225,7 +227,8 @@ Indexes:
 - `chunk (page_id)` and `chunk (sheet_id)`: the chunks of a page or a
   sheet, for replacing them and for the cascade.
 - `sheet (document_id, name)` and `sheet (document_id, position)`, unique;
-  `extracted_table (sheet_id)` and `extracted_table (name)`, unique.
+  `extracted_table (sheet_id)`, `extracted_table (page_id, page_position)`
+  and `extracted_table (name)`, unique.
 - `chunk (search_vector)` with GIN: the full-text search of
   [retrieval](retrieval.md).
 - `embedding (vector)` with HNSW and cosine distance, **only for rows
@@ -488,8 +491,9 @@ pages are stored with their grades, so what failed can be looked up, but
   size or page count.** `extract` reads the file whole into memory and
   writes its pages in one transaction. The files are ones the manifest
   pins by checksum, which a person chose.
-- **Tables and images in a PDF are not read as such.** A table's cells
-  come out as whatever text blocks PyMuPDF finds.
+- **Images in a PDF are not read.** A table PyMuPDF's table finder finds
+  is read twice: as an extracted table (see [tables](tables.md#from-a-pdf-page-to-a-table))
+  and, like the rest of the page, as text blocks in the page's text.
 - **The first `embed` downloads the model's weights** (about 2.3 GB for
   BGE-M3) into the Hugging Face cache. An interrupted download starts
   again from nothing.

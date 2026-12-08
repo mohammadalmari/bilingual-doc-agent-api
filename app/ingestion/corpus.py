@@ -42,7 +42,7 @@ class NotDownloadedError(Exception):
     """A listed document is not in the sources folder as the manifest lists it."""
 
 
-def _verified_path(document: ManifestDocument, folder: Path) -> Path:
+def verified_path(document: ManifestDocument, folder: Path) -> Path:
     path = folder / document.file_name
     if not path.is_file():
         raise NotDownloadedError(f"{document.id}: not downloaded; run `download` first")
@@ -76,7 +76,7 @@ class DocumentGrade:
 
 def _grade_pdf(document: ManifestDocument, path: Path) -> DocumentGrade:
     try:
-        pages = read_pdf(path).pages
+        pages = read_pdf(path, tables=False).pages
     except (pymupdf.FileDataError, RuntimeError, ValueError) as error:
         # Corrupt, cut off or encrypted. One such candidate must not hide
         # the report on the others.
@@ -110,7 +110,7 @@ def grade_document(document: ManifestDocument, folder: Path) -> DocumentGrade:
     Grade one downloaded document without storing anything. Blocking.
     Raises `NotDownloadedError` when the file is missing or not the listed one.
     """
-    path = _verified_path(document, folder)
+    path = verified_path(document, folder)
     if document.kind == SPREADSHEET:
         return _grade_spreadsheet(document, path)
     return _grade_pdf(document, path)
@@ -166,7 +166,7 @@ async def ingest_documents(
     Every file is checked before any is ingested: one that is missing or
     changed raises `NotDownloadedError` and nothing is stored.
     """
-    paths = {document.id: _verified_path(document, folder) for document in documents}
+    paths = {document.id: verified_path(document, folder) for document in documents}
     lines: list[str] = []
     embedded = 0
     for document in documents:
