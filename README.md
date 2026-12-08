@@ -112,17 +112,17 @@ starts in debug mode and a question ends in an `error` event.
 ### The local model
 
 The same questions can be answered by a local model on
-[Ollama](https://ollama.com), with no internet connection. These settings
+[Ollama](https://ollama.com), with no internet connection. Two settings
 switch it, and nothing else changes:
 
 ```bash
 FASTAPI_CHAT_MODEL_PROVIDER=ollama
 FASTAPI_CHAT_MODEL=gemma4:e4b
-FASTAPI_AGENT_MODE=router
 ```
 
-The fixed router, rather than free tool choice, because `gemma4:e4b`
-answered better with it in the evals and in half the time: see
+With a local model the agent takes the fixed router rather than free tool
+choice, unless `FASTAPI_AGENT_MODE` says otherwise: `gemma4:e4b` answered
+better with it in the evals, and in half the time. See
 [docs/features/agent.md](docs/features/agent.md#known-costs-and-limits).
 
 The tag verified is **`gemma4:e4b`** (6.6 GB), with Ollama 0.40.19 on

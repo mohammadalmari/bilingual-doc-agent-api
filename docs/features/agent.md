@@ -14,7 +14,9 @@ it runs, and hands what they found to the answering step.
   retrieval function ([retrieval](retrieval.md)), `query_table` wraps the
   one of [tables](tables.md). Neither is rewritten.
 - The two graphs, one per mode, and the setting that picks one,
-  `FASTAPI_AGENT_MODE` (see `.env.example`).
+  `FASTAPI_AGENT_MODE` (see `.env.example`). Unset, it follows the chat
+  model's provider: `tools` for the hosted model, `router` for a local
+  one.
 - No tables and no routes.
 
 ## The modules
@@ -27,7 +29,7 @@ it runs, and hands what they found to the answering step.
 
 ## The two modes
 
-**Free tool choice** (`tools`, the default; the hosted model). The model is
+**Free tool choice** (`tools`, the hosted model's default). The model is
 given both tools and the question, and calls what it chooses: two searches
 for a question with two parts, a search then a query for a figure in a
 table, a second query after one failed. Each call is a `status` event,
@@ -45,8 +47,8 @@ table, a second query after one failed. Each call is a `status` event,
 - A query that is refused or fails is not an error: the model is told why
   and may query again.
 
-**The fixed router** (`router`), for a model whose tool calling is
-unreliable. The question is searched as asked. When a table is among the
+**The fixed router** (`router`, a local model's default), for a model
+whose tool calling is unreliable. The question is searched as asked. When a table is among the
 passages found, the model is asked one thing, whether the question is one
 for a table (`ROUTE_SCHEMA`); if it is, the highest-ranked table passage is
 queried once, by the model writing one `SELECT` from the table's columns
@@ -96,6 +98,10 @@ handle validation, the retry and both refusal layers are those of
   evals. The router is the path answering took before the agent, with the
   "best passage is a table" rule replaced by the model's word on the
   question.
+- **The default mode follows the provider.** The local model's evals
+  (below) were better with the router, and the hosted model's tool calling
+  is reliable, so each gets the mode it answers best in without a second
+  setting to switch; `FASTAPI_AGENT_MODE` still overrides either.
 - **The router searches before it classifies.** Both of its routes start
   with a search, and a question with no table among its passages has
   nothing to query, so the model is asked for the route only then. A
@@ -151,8 +157,9 @@ handle validation, the retry and both refusal layers are those of
   | Refusal accuracy | 0.89 (2 answerable refused) | 1.00 |
   | Latency p50 / p95 | 12.5 s / 19.9 s | 6.2 s / 8.7 s |
 
-  So set `FASTAPI_AGENT_MODE=router` with it; the default stays `tools`,
-  for the hosted model. The `tools` run was made before the call and
+  So with a local model the mode is `router` unless
+  `FASTAPI_AGENT_MODE` is set (the maintainer's decision); with the hosted
+  model it is `tools`. The `tools` run was made before the call and
   passage limits and the re-scoring against the question were added; the
   router run after the limits, before the re-scoring, which does not
   touch the router. With free tool choice the model refused two answerable

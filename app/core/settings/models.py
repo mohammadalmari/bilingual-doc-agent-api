@@ -77,12 +77,20 @@ class ModelsSettings(EnvironmentSettings):
     # The model's name as its provider spells it: an Ollama tag for ollama.
     chat_model: str = "claude-opus-5-5"
 
-    # tools: the model chooses which tools to call, and how often (the
-    # hosted model). router: a fixed path, for a model whose tool calling
-    # is unreliable; the model only says whether the question is one for a
-    # table. Which the local model uses is decided by evals, in
-    # docs/features/agent.md.
-    agent_mode: AgentMode = "tools"
+    # tools: the model chooses which tools to call, and how often. router:
+    # a fixed path, for a model whose tool calling is unreliable; the model
+    # only says whether the question is one for a table. Unset, it follows
+    # the provider: tools for the hosted model, router for a local one,
+    # which answered better with it in the evals (docs/features/agent.md).
+    agent_mode: AgentMode = Field(default=None, validate_default=True)
+
+    @field_validator("agent_mode", mode="before")
+    @classmethod
+    def _agent_mode_for_provider(cls, value: object, info: ValidationInfo) -> object:
+        if value is None:
+            local = info.data.get("chat_model_provider") == "ollama"
+            return "router" if local else "tools"
+        return value
 
     # Where the Ollama server listens. Read only when the provider is ollama.
     # A property of the machine, not of the mode: it stays set when the

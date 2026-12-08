@@ -23,8 +23,8 @@ name: bilingual-doc-agent
 x-api-environment: &api-environment
   DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bilingual_doc_agent
   FASTAPI_ALLOWED_HOSTS: localhost
-  # Switching between the hosted and the local model is these two, and the
-  # agent mode the local model runs best in.
+  # Switching between the hosted and the local model is these two. The
+  # agent mode follows the provider unless it is set.
   FASTAPI_CHAT_MODEL_PROVIDER: ${FASTAPI_CHAT_MODEL_PROVIDER:-}
   FASTAPI_CHAT_MODEL: ${FASTAPI_CHAT_MODEL:-}
   FASTAPI_AGENT_MODE: ${FASTAPI_AGENT_MODE:-}
