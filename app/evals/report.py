@@ -83,8 +83,12 @@ class RunParameters(BaseModel):
     reranker_model: str
     reranker_threshold: float
     chat_model: str
-    # None in a run file from before the agent: the fixed path of then.
+    # None in a run file from before the agent: the fixed path of then. None
+    # too in an answer-only run, which has no agent.
     agent_mode: AgentMode | None = None
+    # Answered from retrieval's passages with no agent: no tools, no route.
+    # Missing from files written before there were such runs.
+    answer_only: bool = False
     full_text_configuration_arabic: str
     full_text_configuration_english: str
     judge_model: str
@@ -103,6 +107,13 @@ class Summary(BaseModel):
     citation_precision: float | None
     support: float | None
     retrieval_recall_at_k: float | None
+    # The same, over the answerable items of each slice: questions in Arabic
+    # and in English about a document in their own language, and
+    # cross-language questions. Full-text search cannot help the last, so
+    # they tell embedding models apart most. Missing from older files.
+    retrieval_recall_at_k_arabic: float | None = None
+    retrieval_recall_at_k_english: float | None = None
+    retrieval_recall_at_k_cross_language: float | None = None
     # The share of all items where the answer refused exactly when it
     # should have; then the two ways to get it wrong, counted apart.
     refusal_accuracy: float
@@ -123,6 +134,18 @@ class RunReport(BaseModel):
     items: list[ItemResult]
 
 
+def _retrieval_recall(
+    items: Sequence[ItemResult], language: Language, *, cross_language: bool
+) -> float | None:
+    return mean(
+        [
+            item.scores.retrieval_recall_at_k
+            for item in items
+            if item.language == language and item.cross_language == cross_language
+        ]
+    )
+
+
 def summarise(items: Sequence[ItemResult]) -> Summary:
     """The run's metrics from its items' scores."""
     answerable = [item for item in items if item.type != "refusal"]
@@ -139,6 +162,11 @@ def summarise(items: Sequence[ItemResult]) -> Summary:
         citation_precision=mean([item.scores.citation_precision for item in answerable]),
         support=mean([item.scores.support for item in answerable]),
         retrieval_recall_at_k=mean([item.scores.retrieval_recall_at_k for item in answerable]),
+        retrieval_recall_at_k_arabic=_retrieval_recall(answerable, "ar", cross_language=False),
+        retrieval_recall_at_k_english=_retrieval_recall(answerable, "en", cross_language=False),
+        retrieval_recall_at_k_cross_language=mean(
+            [item.scores.retrieval_recall_at_k for item in answerable if item.cross_language]
+        ),
         refusal_accuracy=(
             sum(item.scores.refusal_correct for item in items) / len(items) if items else 0.0
         ),
@@ -181,7 +209,10 @@ def describe(report: RunReport) -> str:
         f"citation recall           {score(summary.citation_recall)}",
         f"citation precision        {score(summary.citation_precision)}",
         f"support check             {score(summary.support)}",
-        f"{at_k:<25} {score(summary.retrieval_recall_at_k)}",
+        f"{at_k:<25} {score(summary.retrieval_recall_at_k)} "
+        f"(Arabic {score(summary.retrieval_recall_at_k_arabic)}, "
+        f"English {score(summary.retrieval_recall_at_k_english)}, "
+        f"cross-language {score(summary.retrieval_recall_at_k_cross_language)})",
         f"refusal accuracy          {score(summary.refusal_accuracy)} "
         f"({summary.refusal_items_refused} of {summary.refusal_items} refusal items refused, "
         f"{summary.answerable_items_refused} answerable items refused)",

@@ -38,7 +38,9 @@ generated from it: after editing the manifest, run `uv run python -m
 app.ingestion sources`; never edit the list by hand. Downloaded documents
 (`data/raw/`) are never committed. `uv run python -m app.ingestion
 review-tables` writes a page for checking the PDFs' tables by hand to
-`data/review/` (not committed).
+`data/review/` (not committed). `uv run python -m app.ingestion index`
+indexes the chunks for full-text search again under the configured
+configurations without touching chunks or embeddings.
 
 The eval items are in `evals/dataset.toml`. `uv run python -m app.evals run`
 scores the answering function on them and writes a run file under

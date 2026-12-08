@@ -24,3 +24,14 @@ output = 0.50
 [models."gemma4:e4b"]
 input = 0.0
 output = 0.0
+
+# Answer-only local models, compared with gemma4:e4b (ticket 21). Community
+# GGUF builds pulled into Ollama from Hugging Face, Q4_K_M, named as Ollama
+# names them. No per-token charge.
+[models."hf.co/bartowski/ALLaM-AI_ALLaM-7B-Instruct-preview-GGUF:Q4_K_M"]
+input = 0.0
+output = 0.0
+
+[models."hf.co/mradermacher/jais-adapted-7b-chat-GGUF:Q4_K_M"]
+input = 0.0
+output = 0.0

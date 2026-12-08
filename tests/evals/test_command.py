@@ -348,6 +348,110 @@ async def test_a_run_asks_the_agent_in_the_mode_chosen_and_records_it(
     assert result.input_tokens == calls * 120
 
 
+async def test_an_answer_only_run_asks_the_model_for_the_answer_alone_and_records_it(
+    evaluate: Evaluate, english_report: str
+) -> None:
+    model = ByQuestionChatModel(replies={PIPELINE_QUESTION: [PIPELINE]})
+
+    outcome = await evaluate([PIPELINE_ITEM], chat_model=model, arguments=["--answer-only"])
+
+    assert outcome.status == 0, outcome.stderr
+    assert outcome.report is not None
+    parameters = outcome.report.parameters
+    assert parameters.answer_only is True
+    assert parameters.agent_mode is None
+    [result] = outcome.report.items
+    assert result.scores.citation_recall == 1.0
+    # No tool was offered and no route asked for: one call, the answer.
+    assert model.decisions == []
+    assert len(model.prompts) == 1
+    assert result.input_tokens == 120
+
+
+async def test_an_answer_only_run_asks_no_route_for_a_question_a_table_answers(
+    evaluate: Evaluate, regional_figures: str
+) -> None:
+    """The router would ask whether to query the table found; answer-only does not."""
+    question = "How many customers does the West region have?"
+    sheet_item = (
+        "[[item]]\n"
+        'id = "west-customers"\n'
+        f'question = "{question}"\n'
+        'expected_answer = "21,300."\n'
+        f'expected_sources = [[{{ document = "{regional_figures}", sheet = "Spending" }}]]\n'
+        'language = "en"\n'
+        'type = "number"\n'
+    )
+    model = ByQuestionChatModel(
+        replies={question: [Say("The West region has 21,300 customers.", citing=("West",))]},
+        sql="SELECT region, customers FROM example_regional_figures_2023_sheet_1",
+    )
+
+    outcome = await evaluate([sheet_item], chat_model=model, arguments=["--answer-only"])
+
+    assert outcome.report is not None
+    assert outcome.report.items[0].error is None
+    assert model.decisions == []
+
+
+async def test_an_answer_only_run_rewrites_a_follow_up_before_searching_it(
+    evaluate: Evaluate, english_report: str
+) -> None:
+    standalone = "What was the authority's revenue in 2023?"
+    follow_up = item(
+        "pipeline-then-revenue",
+        "And what was its revenue?",
+        [[(ENGLISH_REPORT.id, 5)]],
+        type_="number",
+        previous=PIPELINE_QUESTION,
+    )
+    model = ByQuestionChatModel(
+        replies={PIPELINE_QUESTION: [PIPELINE], standalone: [REVENUE]},
+        rewrites=[(PIPELINE_QUESTION, standalone)],
+    )
+
+    outcome = await evaluate([follow_up], chat_model=model, arguments=["--answer-only"])
+
+    assert outcome.status == 0, outcome.stderr
+    assert outcome.report is not None
+    [result] = outcome.report.items
+    assert result.answer == REVENUE.text
+    assert result.scores.citation_recall == 1.0
+    assert len(model.rewrites_asked) == 1
+    assert model.decisions == []
+
+
+async def test_an_answer_only_run_whose_model_fails_marks_the_item_and_fails(
+    evaluate: Evaluate, english_report: str
+) -> None:
+    model = ByQuestionChatModel(error=RuntimeError("provider down"))
+
+    outcome = await evaluate([PIPELINE_ITEM], chat_model=model, arguments=["--answer-only"])
+
+    assert outcome.status == 1
+    assert outcome.report is not None
+    [failed] = outcome.report.items
+    assert failed.error is not None
+    assert "provider down" in failed.error
+    assert failed.scores.answer_correctness == 0.0
+
+
+async def test_an_answer_only_run_cannot_also_name_an_agent_mode(
+    evaluate: Evaluate, english_report: str
+) -> None:
+    model = ByQuestionChatModel(replies={PIPELINE_QUESTION: [PIPELINE]})
+
+    outcome = await evaluate(
+        [PIPELINE_ITEM], chat_model=model, arguments=["--answer-only", "--agent-mode", "router"]
+    )
+
+    # Usage: two ways of answering at once is a mistake, not a run.
+    assert outcome.status == 2
+    assert "not allowed with argument" in outcome.stderr
+    assert outcome.report is None
+    assert model.prompts == []
+
+
 async def test_a_follow_up_item_is_asked_after_its_previous_question_and_scored_alone(
     evaluate: Evaluate, english_report: str, judge: ScriptedJudgeModel
 ) -> None:
@@ -423,6 +527,9 @@ async def test_a_follow_up_item_whose_previous_question_fails_is_an_error_with_i
         # One Postgres has, but the chunks were indexed under another:
         # questions and chunks would be parsed two ways.
         (["--full-text-english", "simple"], [PIPELINE_ITEM], "not indexed under them"),
+        # The way out is `index`, which keeps every model's embeddings, not
+        # `chunk`, which deletes them.
+        (["--full-text-english", "simple"], [PIPELINE_ITEM], "app.ingestion index"),
         (["--item", "no-such-item"], [PIPELINE_ITEM], "no eval item has the id no-such-item"),
         # An expected source in a document the manifest does not list.
         ([], [item("typo", PIPELINE_QUESTION, [[("no-such-document", 1)]])], "not in the sources"),

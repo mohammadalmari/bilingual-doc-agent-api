@@ -11,12 +11,14 @@ from datetime import date
 
 import pytest
 from asyncer import asyncify
-from sqlmodel import func, select
+from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.settings import Settings
 from app.ingestion.__main__ import main
+from app.ingestion.chunk import search_vector
 from app.ingestion.models import Chunk, Document, Embedding, Page
+from app.ingestion.text import FullTextConfigurations
 from tests.helpers import BROKEN_REPORT_PDF, ENGLISH_REPORT_PDF, HashingEmbedder
 
 pytestmark = pytest.mark.anyio
@@ -163,3 +165,43 @@ async def test_chunk_indexes_under_the_configurations_the_settings_name(
         await _run(["chunk"], unknown, embedder)
 
     assert await _count(db, Chunk) == 0
+
+
+async def test_index_parses_the_chunks_again_and_keeps_them_and_their_embeddings(
+    db: AsyncSession,
+    settings: Settings,
+    embedder: HashingEmbedder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    simple = settings.model_copy(
+        update={
+            "full_text_configuration_arabic": "simple",
+            "full_text_configuration_english": "simple",
+        }
+    )
+    await _run([*EXTRACT, "--title-en", "Water Report 2023"], settings, embedder)
+    await _run(["chunk"], settings, embedder)
+    await _run(["embed"], settings, embedder)
+    before = {chunk.id: chunk.text for chunk in (await db.exec(select(Chunk))).all()}
+    embeddings = await _count(db, Embedding)
+    capsys.readouterr()
+
+    await _run(["index", "--document", "some-other-document"], simple, embedder)
+    await _run(["index"], simple, embedder)
+
+    db.expire_all()
+    after = {chunk.id: chunk.text for chunk in (await db.exec(select(Chunk))).all()}
+    assert after == before
+    assert await _count(db, Embedding) == embeddings
+    under_simple = FullTextConfigurations(arabic="simple", english="simple")
+    for chunk_id, text in after.items():
+        same = await db.exec(
+            select(col(Chunk.search_vector) == search_vector(text, under_simple)).where(
+                col(Chunk.id) == chunk_id
+            )
+        )
+        assert same.one() is True
+    assert capsys.readouterr().out.splitlines() == [
+        "0 chunks indexed under simple (Arabic) and simple (other words)",
+        f"{len(after)} chunks indexed under simple (Arabic) and simple (other words)",
+    ]

@@ -10,6 +10,7 @@ from typing import Any
 
 from httpx import AsyncClient
 
+from app.ingestion.embedder import EmbeddingKind
 from app.ingestion.extract import DocumentDetails
 from app.ingestion.models import Page
 from app.ingestion.text import FullTextConfigurations, normalise
@@ -102,9 +103,12 @@ class HashingEmbedder:
         self.calls = 0
         # A real model says what it ran on; this one says nothing.
         self.device: str | None = None
+        # The kind of each call, in order: what the caller said its texts were.
+        self.kinds: list[EmbeddingKind] = []
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed(self, texts: Sequence[str], *, kind: EmbeddingKind) -> list[list[float]]:
         self.calls += 1
+        self.kinds.append(kind)
         return [self._vector(text) for text in texts]
 
     def _vector(self, text: str) -> list[float]:

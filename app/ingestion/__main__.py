@@ -16,6 +16,11 @@ One stage at a time, for any PDF:
     uv run python -m app.ingestion chunk
     uv run python -m app.ingestion embed
 
+Index the chunks for full-text search again, under the configured
+configurations, keeping the chunks and their embeddings:
+
+    uv run python -m app.ingestion index
+
 Each can be run on its own and again. All but `extract` and `sources` take
 `--document ID` to work on one document instead of all.
 """
@@ -33,7 +38,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.database import create_engine, create_session_factory
 from app.core.settings import Settings, get_settings
 from app.core.settings.environment import ROOT_DIR
-from app.ingestion.chunk import chunk
+from app.ingestion.chunk import chunk, reindex
 from app.ingestion.corpus import (
     NotDownloadedError,
     grade_documents,
@@ -82,6 +87,11 @@ def _parser() -> argparse.ArgumentParser:
     for name, help_ in (
         ("chunk", "cut the stored pages into chunks"),
         ("embed", "embed the chunks that have no embedding under the configured model"),
+        (
+            "index",
+            "index the chunks for full-text search again under the configured "
+            "configurations; chunks and embeddings are kept",
+        ),
     ):
         stage = stages.add_parser(name, help=help_)
         stage.add_argument("--document", help="only this document id")
@@ -134,6 +144,14 @@ def _stage(arguments: argparse.Namespace, settings: Settings, embedder: Embedder
         )
         return report.describe()
 
+    async def run_index(session: AsyncSession) -> str:
+        configurations = FullTextConfigurations.from_settings(settings)
+        indexed = await reindex(session, arguments.document, configurations=configurations)
+        return (
+            f"{indexed} chunks indexed under {configurations.arabic} (Arabic) "
+            f"and {configurations.english} (other words)"
+        )
+
     async def run_embed(session: AsyncSession) -> str:
         return describe_embedded(await embed(session, embedder, arguments.document), embedder)
 
@@ -148,7 +166,13 @@ def _stage(arguments: argparse.Namespace, settings: Settings, embedder: Embedder
         )
         return "\n".join(lines)
 
-    stages = {"extract": run_extract, "chunk": run_chunk, "embed": run_embed, "ingest": run_ingest}
+    stages = {
+        "extract": run_extract,
+        "chunk": run_chunk,
+        "index": run_index,
+        "embed": run_embed,
+        "ingest": run_ingest,
+    }
     return stages[arguments.stage]
 
 

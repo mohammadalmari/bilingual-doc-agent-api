@@ -70,7 +70,7 @@ async def embed(session: AsyncSession, embedder: Embedder, document_id: str | No
         batch = missing[start : start + BATCH_SIZE]
         inputs = [embedding_input(document, chunk) for chunk, document in batch]
         # The model blocks for as long as it computes.
-        vectors = await asyncify(embedder.embed)(inputs)
+        vectors = await asyncify(embedder.embed)(inputs, kind="passage")
         for (chunk, _), vector in zip(batch, vectors, strict=True):
             if len(vector) != EMBEDDING_DIMENSIONS:
                 raise ValueError(

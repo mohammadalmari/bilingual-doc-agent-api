@@ -10,12 +10,33 @@ are on disk.
 import os
 import threading
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Annotated, Protocol, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
 
 from fastapi import Depends, Request
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
+
+
+# What a text is to the model: the question searched with, or a chunk
+# searched for.
+type EmbeddingKind = Literal["query", "passage"]
+
+# The words some models are trained to see before each text, by kind: a
+# question and a chunk then land in the parts of the space the model learned
+# for each. multilingual-e5 is one; without them its retrieval falls off.
+# BGE-M3 takes none. Keyed by the exact name: other sizes of e5 are not
+# 1024-dimensional, and its -instruct variant prefixes questions differently.
+PREFIXES: dict[str, dict[EmbeddingKind, str]] = {
+    "intfloat/multilingual-e5-large": {"query": "query: ", "passage": "passage: "},
+}
+
+
+def with_prefix(model: str, texts: Sequence[str], kind: EmbeddingKind) -> list[str]:
+    """The texts as `model` is to be given them, for their kind."""
+    prefix = PREFIXES.get(model, {}).get(kind, "")
+    return [prefix + text for text in texts]
 
 
 class Embedder(Protocol):
@@ -31,10 +52,11 @@ class Embedder(Protocol):
         """What the model runs on (`mps`, `cuda`, `cpu`), once it has run; else None."""
         ...
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed(self, texts: Sequence[str], *, kind: EmbeddingKind) -> list[list[float]]:
         """
-        One unit-length vector per text, in order. Blocking, and slow: call
-        it from async code through a worker thread.
+        One unit-length vector per text, in order. `kind` says whether the
+        texts are questions or chunks, for a model that treats them apart.
+        Blocking, and slow: call it from async code through a worker thread.
         """
         ...
 
@@ -58,7 +80,7 @@ class SentenceTransformerEmbedder:
         with self._lock:
             if self._loaded is None:
                 # Imported here because importing torch is slow too.
-                from huggingface_hub import snapshot_download
+                from huggingface_hub import hf_hub_download
                 from huggingface_hub.errors import LocalEntryNotFoundError
                 from sentence_transformers import SentenceTransformer
 
@@ -72,8 +94,14 @@ class SentenceTransformerEmbedder:
                     # By the folder the weights are in, not by name. Given a
                     # name, transformers calls the Hub from that same thread
                     # even with `local_files_only`. A folder it only reads.
+                    # The folder is found through one file of it, not
+                    # with `snapshot_download`: that refuses a folder
+                    # missing any file of the repository, and the embed
+                    # stage fetches only what the model loads, not the
+                    # ONNX and OpenVINO copies some repositories carry.
                     try:
-                        folder = snapshot_download(self.model, local_files_only=True)
+                        modules = hf_hub_download(self.model, "modules.json", local_files_only=True)
+                        folder = str(Path(modules).parent)
                     except LocalEntryNotFoundError as error:
                         raise FileNotFoundError(
                             f"The embedding model {self.model} is not on disk. Run "
@@ -89,9 +117,9 @@ class SentenceTransformerEmbedder:
         # container. Reported so that a run on the CPU is noticed.
         return None if self._loaded is None else str(self._loaded.device)
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed(self, texts: Sequence[str], *, kind: EmbeddingKind) -> list[list[float]]:
         vectors = self._load().encode(
-            list(texts), normalize_embeddings=True, show_progress_bar=False
+            with_prefix(self.model, texts, kind), normalize_embeddings=True, show_progress_bar=False
         )
         return cast("list[list[float]]", vectors.tolist())
 

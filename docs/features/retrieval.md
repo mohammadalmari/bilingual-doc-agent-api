@@ -89,8 +89,9 @@ uv run hf download BAAI/bge-reranker-v2-m3
   (`FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC` and `_ENGLISH`), and
   `retrieve` takes them as an argument with no default, so a caller
   cannot forget them. Parsed under another configuration, "dinar" and
-  "dinars" are two words again; after changing the setting, run `chunk`
-  again.
+  "dinars" are two words again; after changing the setting, run the
+  ingestion command's `index`, which keeps the chunks and their
+  embeddings.
 - **The app never downloads the re-ranker, and loads it by folder, not
   by name**, for the reasons the embedder does
   ([ingestion](ingestion.md#rules-that-are-easy-to-break)). Without the
@@ -187,6 +188,13 @@ uv run hf download BAAI/bge-reranker-v2-m3
   `LEG_LIMIT`, `CANDIDATE_LIMIT`). None is tuned; the eval harness will
   set them.
 
+- **BGE-M3 stays the embedding model, over multilingual-e5.** Compared on
+  the 24 current eval items (provisional, until the tuning set exists):
+  end to end they tie; BGE-M3's vector leg alone leads in Arabic, ties
+  in English and trails on cross-language items.
+  The `arabic` full-text configuration stays too: `simple` ranked every
+  Arabic item the same. Numbers in [evals](evals.md#the-embedding-and-local-model-comparison-provisional).
+
 ## Known costs and limits
 
 - **No floor on the score here.** The best eight passages come back
@@ -208,7 +216,8 @@ uv run hf download BAAI/bge-reranker-v2-m3
   the vector leg. On the sizes tried (300 chunks, one of them in the
   document asked for) Postgres filtered first and found it. pgvector's
   `hnsw.iterative_scan` is the remedy if the corpus shows it.
-- **A model other than BGE-M3 is searched without an index**; see
+- **A model other than BGE-M3 and multilingual-e5-large is searched
+  without an index**; see
   [ingestion](ingestion.md#known-costs-and-limits).
 - **Nothing bounds how many questions wait for the re-ranker.** They are
   scored one after the other, so the twentieth of twenty asked at once
