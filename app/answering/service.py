@@ -136,8 +136,14 @@ class _AnswerInProgress:
     ends: before that a handle may be half written.
     """
 
-    def __init__(self, passages: Mapping[str, Passage]) -> None:
+    def __init__(
+        self, passages: Mapping[str, Passage], citing: Mapping[str, Passage] | None = None
+    ) -> None:
         self._passages = passages
+        # What a shown handle is cited as: the passage itself, unless what
+        # the model was shown under it was written from another (a summary's
+        # notes, from a chunk of the document).
+        self._citing = passages if citing is None else citing
         # Sentences finished so far, and how much of the open one was sent.
         self._finished = 0
         self._sent = 0
@@ -219,7 +225,7 @@ class _AnswerInProgress:
             return
         self.sentences.append(Sentence(text=text.strip(), handles=shown))
         for handle in shown:
-            citation = cite(handle, self._passages[handle])
+            citation = cite(handle, self._citing[handle])
             self.citations.setdefault(handle, citation)
             yield CitationEvent(**citation.model_dump())
 
@@ -375,6 +381,8 @@ async def answer_from_passages(
     threshold: float,
     usages: list[Usage | None],
     language: Language,
+    messages: list[BaseMessage] | None = None,
+    citing: Mapping[str, Passage] | None = None,
 ) -> AsyncIterator[AnswerEvent]:
     """
     The answer from the passages found for the question, under their
@@ -386,6 +394,12 @@ async def answer_from_passages(
     this step adds its own, and the `final` reports the total. `language`
     is the one the answer, or the refusal, is written in.
 
+    `messages` is the conversation to ask in place of the question's,
+    for an answer that is not to a question (a summary); its reply is
+    checked the same way. `citing` is what each handle is cited as, when
+    that is not the passage shown under it; it must hold every handle in
+    `passages`.
+
     Raises `StoppedShortError` for a reply cut off, and what the model
     raises.
     """
@@ -396,8 +410,9 @@ async def answer_from_passages(
         return
 
     yield StatusEvent(step="answering")
-    messages = build_messages(question, passages, language)
-    answer = _AnswerInProgress(passages)
+    if messages is None:
+        messages = build_messages(question, passages, language)
+    answer = _AnswerInProgress(passages, citing)
     async for event in _ask_model(chat_model, messages, answer):
         yield event
     usages.append(answer.usage)
@@ -406,7 +421,7 @@ async def answer_from_passages(
         # One retry (ADR 2). Not streamed: its text would be added to the
         # first reply's in the client, and `final` replaces both.
         previous = answer.output.model_dump_json()
-        answer = _AnswerInProgress(passages)
+        answer = _AnswerInProgress(passages, citing)
         async for _ in _ask_model(chat_model, build_retry(messages, previous), answer):
             pass
         usages.append(answer.usage)

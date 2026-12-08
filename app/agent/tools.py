@@ -1,7 +1,8 @@
 """
-The agent's tools, `search_documents`, `query_table` and `draft_report`,
-and what they have found for one question. `draft_report` is only declared
-here; the report is drafted by ``app.agent.report``.
+The agent's tools, `search_documents`, `query_table`, `draft_report` and
+`summarize_document`, and what they have found for one question. The last
+two are only declared here; the report is drafted by ``app.agent.report``,
+the summary written by ``app.agent.summary``.
 
 Both wrap what exists: `search_documents` is the retrieval function, the
 only path to chunks; `query_table` is ticket 15's `query_table`, with its
@@ -56,6 +57,7 @@ MAX_PASSAGES = 16
 SEARCH_DOCUMENTS = "search_documents"
 QUERY_TABLE = "query_table"
 DRAFT_REPORT = "draft_report"
+SUMMARIZE_DOCUMENT = "summarize_document"
 
 
 class SearchDocuments(BaseModel):
@@ -98,6 +100,19 @@ class DraftReport(BaseModel):
     )
 
 
+class SummarizeDocument(BaseModel):
+    """Summarise one document, page by page, every sentence cited to its page."""
+
+    document: str = Field(
+        min_length=1,
+        max_length=MAX_SEARCH_CHARACTERS,
+        description=(
+            "The document as the person named it: its title, or what it is about, "
+            "in Arabic or English."
+        ),
+    )
+
+
 def _tool(name: str, schema: type[BaseModel]) -> dict[str, Any]:
     """A tool as chat models are given one: its name, what it does, its arguments."""
     return {
@@ -116,6 +131,9 @@ TOOLS = [
     # Not run by `Tools.run`: the graph drafts the report as its last step
     # (``app.agent.report``).
     _tool(DRAFT_REPORT, DraftReport),
+    # Not run by `Tools.run` either: the graph writes the summary as its
+    # last step (``app.agent.summary``).
+    _tool(SUMMARIZE_DOCUMENT, SummarizeDocument),
 ]
 
 
@@ -200,6 +218,9 @@ class Tools:
     embedder: Embedder
     reranker: Reranker
     threshold: float
+    # What a passage must score for its document to be the one a summary
+    # request named (`summarize_document`).
+    name_threshold: float
     configurations: FullTextConfigurations
     found: Found
 

@@ -6,11 +6,13 @@ Free tool choice (`tools`): the model, given the tools, calls what it
 chooses, as often as it chooses up to `MAX_TOOL_ROUNDS` rounds, and then
 the answering step runs over everything found. When it asks for a report
 (`draft_report`), the report is drafted instead (``app.agent.report``),
-and that is the answer.
+and that is the answer; when it asks for a summary of one document
+(`summarize_document`), the summary is (``app.agent.summary``).
 
     START -> choose -> (a tool call?) -> use_tools -> (rounds left?) -> choose ...
                     -> (none) -> answer -> END       -> (none) -> answer -> END
                                                      -> (a report?) -> report -> END
+                                                     -> (a summary?) -> summarize -> END
 
 A follow-up, asked with its conversation's earlier turns, is first
 rewritten into a standalone question (``app.agent.rewrite``); both graphs
@@ -25,9 +27,10 @@ answering step.
     START -> search -> route -> answer -> END
 
 Every step a tool runs is a `status` event (`searching`, `querying`), then
-`answering`; the stream contract has no other steps. A report's searches
-are each `searching`. The fixed router has no `draft_report`: a report
-asked for there is answered as a question. The answering step is
+`answering`. A report's searches are each `searching`; a summary's search
+for its document is `searching`, and each run of its pages `summarizing`.
+The fixed router has neither `draft_report` nor `summarize_document`: a
+report or a summary asked for there is answered as a question. The answering step is
 the same in both, `answer_from_passages`: passage handles, handle
 validation and both refusal layers are as they were before the agent.
 """
@@ -56,14 +59,17 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.agent.prompt import ROUTE_SCHEMA, build_agent_messages, build_route_messages
 from app.agent.report import draft_report
 from app.agent.rewrite import PastTurn, follow_up_language, standalone_question
+from app.agent.summary import summarize_document
 from app.agent.tools import (
     DRAFT_REPORT,
     MAX_TOOL_CALLS,
     QUERY_TABLE,
     SEARCH_DOCUMENTS,
+    SUMMARIZE_DOCUMENT,
     TOOLS,
     DraftReport,
     Found,
+    SummarizeDocument,
     Tools,
 )
 from app.answering.events import (
@@ -120,6 +126,8 @@ class Context:
     mode: AgentMode
     # What the answer is written in: the language the person asked in.
     language: Language
+    # The chat model as the summary cache knows it; None: no cache.
+    chat_model_name: str | None = None
 
     @property
     def found(self) -> Found:
@@ -134,6 +142,8 @@ class State:
     rounds: int = 0
     # The topic of the report the model asked for (free tool choice), if it did.
     report_topic: str | None = None
+    # The document the model asked to summarise, as the person named it.
+    summary_of: str | None = None
 
 
 # --- free tool choice --------------------------------------------------------
@@ -172,13 +182,43 @@ def _after_choice(state: State) -> Literal["use_tools", "answer"]:
     return "use_tools" if isinstance(last, AIMessage) and last.tool_calls else "answer"
 
 
-def _after_tools(state: State) -> Literal["choose", "answer", "report"]:
-    # A report is the answer: once asked for, nothing else is chosen.
+def _after_tools(state: State) -> Literal["choose", "answer", "report", "summarize"]:
+    # A report, or a summary, is the answer: once asked for, nothing else
+    # is chosen.
     if state.report_topic is not None:
         return "report"
+    if state.summary_of is not None:
+        return "summarize"
     # The model is not asked again once it has had its rounds: what it
     # chose then would not be run.
     return "choose" if state.rounds < MAX_TOOL_ROUNDS else "answer"
+
+
+# The tools whose work is the answer, done as the graph's last step, once:
+# what the model asked for, and what it is told when it asks.
+_LAST_STEPS: dict[str, tuple[type[DraftReport] | type[SummarizeDocument], str]] = {
+    DRAFT_REPORT: (DraftReport, "The report is drafted next."),
+    SUMMARIZE_DOCUMENT: (SummarizeDocument, "The summary is written next."),
+}
+
+
+def _ask_last_step(name: str, arguments: dict[str, object], asked: dict[str, str | None]) -> str:
+    """
+    A report or a summary asked for: kept in `asked` (`report_topic`,
+    `summary_of`) if neither has been, and what the model is told.
+    """
+    schema, content = _LAST_STEPS[name]
+    try:
+        valid = schema.model_validate(arguments)
+    except ValidationError as invalid:
+        return f"The arguments are not valid: {invalid.errors(include_input=False)}"
+    # The first of a report and a summary asked for is the answer.
+    if asked["report_topic"] is None and asked["summary_of"] is None:
+        if isinstance(valid, DraftReport):
+            asked["report_topic"] = valid.topic
+        else:
+            asked["summary_of"] = valid.document
+    return content
 
 
 async def _use_tools(state: State, runtime: Runtime[Context]) -> dict[str, object]:
@@ -187,32 +227,25 @@ async def _use_tools(state: State, runtime: Runtime[Context]) -> dict[str, objec
     if not isinstance(last, AIMessage):  # pragma: no cover - only after the model's call
         return {}
     replies: list[AnyMessage] = []
-    topic = state.report_topic
+    asked: dict[str, str | None] = {
+        "report_topic": state.report_topic,
+        "summary_of": state.summary_of,
+    }
     for call in last.tool_calls:
         name = call["name"]
         if not runtime.context.found.take_call():
             # Every call is answered, as the providers require; these are
             # not run, and not shown as steps.
             content = f"Not run: this question has had its {MAX_TOOL_CALLS} tool calls."
-            replies.append(ToolMessage(content, tool_call_id=call["id"] or name, name=name))
-            continue
-        if name == DRAFT_REPORT:
-            # Drafted as the graph's last step, once; its own searches are
-            # shown as they run.
-            content = "The report is drafted next."
-            try:
-                asked = DraftReport.model_validate(call["args"])
-            except ValidationError as invalid:
-                content = f"The arguments are not valid: {invalid.errors(include_input=False)}"
-            else:
-                topic = topic or asked.topic
-            replies.append(ToolMessage(content, tool_call_id=call["id"] or name, name=name))
-            continue
-        if (step := _TOOL_STEPS.get(name)) is not None:
-            runtime.stream_writer(StatusEvent(step=step))
-        content = await runtime.context.tools.run(name, call["args"])
+        elif name in _LAST_STEPS:
+            # A report's searches, a summary's reading, are shown as they run.
+            content = _ask_last_step(name, call["args"], asked)
+        else:
+            if (step := _TOOL_STEPS.get(name)) is not None:
+                runtime.stream_writer(StatusEvent(step=step))
+            content = await runtime.context.tools.run(name, call["args"])
         replies.append(ToolMessage(content, tool_call_id=call["id"] or name, name=name))
-    return {"messages": replies, "report_topic": topic}
+    return {"messages": replies, **asked}
 
 
 # --- the fixed router --------------------------------------------------------
@@ -321,6 +354,22 @@ async def _report(state: State, runtime: Runtime[Context]) -> dict[str, object]:
     return {}
 
 
+async def _summarize(state: State, runtime: Runtime[Context]) -> dict[str, object]:
+    """The summary the model asked for, in place of an answer."""
+    context = runtime.context
+    if state.summary_of is None:  # pragma: no cover - only after a summary was asked for
+        return {}
+    async for event in summarize_document(
+        state.summary_of,
+        tools=context.tools,
+        chat_model=context.chat_model,
+        language=context.language,
+        chat_model_name=context.chat_model_name,
+    ):
+        runtime.stream_writer(event)
+    return {}
+
+
 @cache
 def build_graph(mode: AgentMode) -> CompiledStateGraph[State, Context, State, State]:
     """The graph of one mode. It holds no state: one serves every question."""
@@ -333,6 +382,8 @@ def build_graph(mode: AgentMode) -> CompiledStateGraph[State, Context, State, St
             graph.add_node("use_tools", _use_tools)
             graph.add_node("report", _report)
             graph.add_edge("report", END)
+            graph.add_node("summarize", _summarize)
+            graph.add_edge("summarize", END)
             graph.add_edge(START, "choose")
             graph.add_conditional_edges("choose", _after_choice)
             graph.add_conditional_edges("use_tools", _after_tools)
@@ -353,21 +404,29 @@ async def answer_question(
     reranker: Reranker,
     chat_model: BaseChatModel,
     threshold: float,
+    name_threshold: float,
     configurations: FullTextConfigurations,
     mode: AgentMode,
     history: Sequence[PastTurn] = (),
+    chat_model_name: str | None = None,
 ) -> AsyncIterator[AnswerEvent]:
     """
     Answer one question from the corpus, as events of the stream contract.
 
     `threshold` is the re-ranker score at least one passage must reach for
-    the answer model to be asked at all. `configurations` are the full-text
+    the answer model to be asked at all; `name_threshold` the score one
+    must reach for its document to be the one a summary request named.
+    `configurations` are the full-text
     configurations the settings name; `mode` how the agent uses its tools.
 
     `history` is the conversation's earlier turns, oldest first, when the
     question is a follow-up. It is then rewritten into a standalone question
     (`standalone_question`) before anything is searched, and everything after
     works from that; the answer is still in the follow-up's language.
+
+    `chat_model_name` is the chat model as the summary cache keys it
+    (`chat_model_name` in ``app.answering.chat_model``). None: a summary is
+    neither read from the cache nor kept in it.
 
     Never raises for a failure of the database, the embedder, the re-ranker
     or the model: the failure is logged and the stream ends with an `error`
@@ -379,6 +438,7 @@ async def answer_question(
         embedder=embedder,
         reranker=reranker,
         threshold=threshold,
+        name_threshold=name_threshold,
         configurations=configurations,
         found=found,
     )
@@ -395,6 +455,7 @@ async def answer_question(
             tools=tools,
             mode=mode,
             language=language,
+            chat_model_name=chat_model_name,
         )
         start = State(messages=build_agent_messages(question) if mode == "tools" else [])
         async for event in build_graph(mode).astream(start, context=context, stream_mode="custom"):

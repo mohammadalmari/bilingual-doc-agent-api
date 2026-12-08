@@ -1,7 +1,7 @@
 """
-Unit tests for the re-ranker threshold setting: one threshold per re-ranker
-model, and a process that has none for its re-ranker does not start. No app,
-no database.
+Unit tests for the re-ranker threshold settings, a question's and a
+summary's document name's: one threshold per re-ranker model, and a process
+that has none for its re-ranker does not start. No app, no database.
 """
 
 from typing import Any
@@ -18,6 +18,7 @@ def test_the_default_reranker_has_a_threshold() -> None:
     settings = Settings(_env_file=None, debug=True)
 
     assert settings.reranker_model in settings.reranker_thresholds
+    assert settings.reranker_model in settings.document_name_thresholds
 
 
 def test_the_threshold_used_is_the_one_stored_for_the_reranker_in_use() -> None:
@@ -26,9 +27,11 @@ def test_the_threshold_used_is_the_one_stored_for_the_reranker_in_use() -> None:
         debug=True,
         reranker_model=RERANKER,
         reranker_thresholds={"test/another-reranker": 0.9, RERANKER: 0.2},
+        document_name_thresholds={"test/another-reranker": 0.1, RERANKER: 0.7},
     )
 
     assert settings.reranker_threshold == 0.2
+    assert settings.document_name_threshold == 0.7
 
 
 def test_the_thresholds_are_read_from_the_environment_as_json(
@@ -36,28 +39,40 @@ def test_the_thresholds_are_read_from_the_environment_as_json(
 ) -> None:
     monkeypatch.setenv("FASTAPI_RERANKER_MODEL", RERANKER)
     monkeypatch.setenv("FASTAPI_RERANKER_THRESHOLDS", f'{{"{RERANKER}": 0.3}}')
+    monkeypatch.setenv("FASTAPI_DOCUMENT_NAME_THRESHOLDS", f'{{"{RERANKER}": 0.6}}')
 
     settings = Settings(_env_file=None, debug=True)
 
     assert settings.reranker_threshold == 0.3
+    assert settings.document_name_threshold == 0.6
+
+
+QUESTION = "FASTAPI_RERANKER_THRESHOLDS"
+NAME = "FASTAPI_DOCUMENT_NAME_THRESHOLDS"
 
 
 @pytest.mark.parametrize(
-    "values",
+    ("values", "variable"),
     [
         # A re-ranker named with no threshold for it: debug or not, no
         # question could be told apart from a guess.
-        {"reranker_model": RERANKER},
-        {"reranker_model": RERANKER, "debug": False},
-        {"reranker_thresholds": {}},
+        ({"reranker_model": RERANKER}, QUESTION),
+        ({"reranker_model": RERANKER, "debug": False}, QUESTION),
+        # A question threshold but no document-name one: no summary request
+        # could be told from a guess.
+        ({"reranker_model": RERANKER, "reranker_thresholds": {RERANKER: 0.2}}, NAME),
+        ({"document_name_thresholds": {}}, NAME),
+        ({"reranker_thresholds": {}}, QUESTION),
         # Numbers no score can be compared with.
-        {"reranker_model": RERANKER, "reranker_thresholds": {RERANKER: float("nan")}},
-        {"reranker_model": RERANKER, "reranker_thresholds": {RERANKER: float("inf")}},
+        ({"reranker_model": RERANKER, "reranker_thresholds": {RERANKER: float("nan")}}, QUESTION),
+        ({"reranker_model": RERANKER, "reranker_thresholds": {RERANKER: float("inf")}}, QUESTION),
+        ({"document_name_thresholds": {"BAAI/bge-reranker-v2-m3": float("nan")}}, NAME),
     ],
 )
 def test_settings_without_a_usable_threshold_for_the_reranker_are_refused(
-    values: dict[str, Any],
+    values: dict[str, Any], variable: str
 ) -> None:
+    """The error names the variable to fix."""
     given: dict[str, Any] = {
         "debug": True,
         "allowed_hosts": ["api.example.com"],
@@ -65,7 +80,9 @@ def test_settings_without_a_usable_threshold_for_the_reranker_are_refused(
         **values,
     }
 
-    with pytest.raises(ValidationError, match="threshold"):
+    with pytest.raises(
+        ValidationError, match=f"{variable} has no threshold|threshold in {variable}"
+    ):
         Settings(_env_file=None, **given)
 
 

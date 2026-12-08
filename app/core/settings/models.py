@@ -49,7 +49,21 @@ class ModelsSettings(EnvironmentSettings):
         default_factory=lambda: {"BAAI/bge-reranker-v2-m3": 0.005}, validate_default=True
     )
 
-    @field_validator("reranker_thresholds")
+    # The score a passage must reach for a summary's document to be the one
+    # the person named, by re-ranker model. With no passage at or above it
+    # the summary is refused without calling the chat model. Read from JSON,
+    # and replaces the whole map when set.
+    #
+    # Higher than a question's: a document's own name scores 0.71 to 1.00
+    # against its passages, and a name that matches no document (the annual
+    # report of a company not in the corpus) 0.001 to 0.006, which a
+    # question's threshold lets through. Measured on 11 names against the
+    # corpus (2026-12-08), not on the tuning set.
+    document_name_thresholds: dict[str, float] = Field(
+        default_factory=lambda: {"BAAI/bge-reranker-v2-m3": 0.5}, validate_default=True
+    )
+
+    @field_validator("reranker_thresholds", "document_name_thresholds")
     @classmethod
     def _require_threshold_for_reranker(
         cls, value: dict[str, float], info: ValidationInfo
@@ -57,18 +71,24 @@ class ModelsSettings(EnvironmentSettings):
         # A process that cannot tell an answerable question from one that is
         # not must not start, in debug as much as in production: a missing
         # threshold would otherwise be a guess at every question.
+        variable = f"FASTAPI_{(info.field_name or '').upper()}"
         model = info.data.get("reranker_model")
         if model is not None and model not in value:
-            raise ValueError(f"FASTAPI_RERANKER_THRESHOLDS has no threshold for {model}")
+            raise ValueError(f"{variable} has no threshold for {model}")
         for name, threshold in value.items():
             if not math.isfinite(threshold):
-                raise ValueError(f"The re-ranker threshold for {name} must be a finite number")
+                raise ValueError(f"The threshold in {variable} for {name} must be a finite number")
         return value
 
     @property
     def reranker_threshold(self) -> float:
         """The threshold of the re-ranker in use."""
         return self.reranker_thresholds[self.reranker_model]
+
+    @property
+    def document_name_threshold(self) -> float:
+        """The threshold for a summary's document name, of the re-ranker in use."""
+        return self.document_name_thresholds[self.reranker_model]
 
     # anthropic: Claude, hosted. ollama: a local model on an Ollama server.
     # With the model's name, the only settings that change between the two.

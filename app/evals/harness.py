@@ -62,6 +62,8 @@ class Run:
     reranker: Reranker
     chat_model: BaseChatModel
     threshold: float
+    # What a summary's document name must score: `document_name_threshold`.
+    name_threshold: float
     configurations: FullTextConfigurations
     # How the agent uses its tools.
     mode: AgentMode
@@ -195,6 +197,7 @@ async def _answer(
             reranker=run.reranker,
             chat_model=run.chat_model,
             threshold=run.threshold,
+            name_threshold=run.name_threshold,
             configurations=run.configurations,
             mode=run.mode,
             history=history,

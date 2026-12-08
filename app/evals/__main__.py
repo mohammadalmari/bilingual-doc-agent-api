@@ -181,6 +181,7 @@ async def _run(
             reranker=reranker,
             chat_model=chat_model,
             threshold=settings.reranker_threshold,
+            name_threshold=settings.document_name_threshold,
             configurations=FullTextConfigurations.from_settings(settings),
             mode=settings.agent_mode,
             judge=judge,

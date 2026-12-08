@@ -41,6 +41,7 @@ from sqlglot.tokens import TokenType
 from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.agent.models import clear_summaries
 from app.ingestion.chunk import MAX_CHUNK_TOKENS, estimated_tokens
 from app.ingestion.models import SPREADSHEET, Document, ExtractedTable, Page, Sheet
 from app.ingestion.text import normalise
@@ -534,6 +535,8 @@ async def extract_spreadsheet(
     await session.flush()
 
     await drop_tables(session, details.id)
+    # Written from the sheets about to be replaced.
+    await clear_summaries(session, details.id)
     # The database cascades these to the catalogue and the chunks.
     await session.exec(delete(Sheet).where(col(Sheet.document_id) == details.id))
     await session.exec(delete(Page).where(col(Page.document_id) == details.id))

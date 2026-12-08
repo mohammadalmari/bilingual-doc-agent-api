@@ -9,13 +9,15 @@
 - The retrieval function, `retrieve`: a question in, the passages that
   best answer it out. [Answering](answering.md) is its one caller today;
   whatever answers a question later goes through it too.
+- `document_passages`: every chunk of one document, in reading order, as
+  passages, for a summary ([agent](agent.md#a-summary)).
 - The re-ranker, the one object that runs the re-ranking model.
 
 ## The modules
 
 | Module | Holds |
 | ------ | ----- |
-| `service.py` | `retrieve`, the `Passage` it returns, `DateRange`, the three SQL queries |
+| `service.py` | `retrieve`, the `Passage` it returns, `DateRange`, the three SQL queries; `document_passages` and its query |
 | `fusion.py` | `reciprocal_rank_fusion`, a pure function |
 | `reranker.py` | The `Reranker` interface, the sentence-transformers one, `RerankerDep` |
 
@@ -62,7 +64,9 @@ uv run hf download BAAI/bge-reranker-v2-m3
 
 - **One path from a question to chunks.** Nothing else queries `chunk` or
   `embedding` to answer a question. The filters of `retrieve` then hold
-  for everything that answers.
+  for everything that answers. A summary reads a whole document with
+  `document_passages`, the one other path, kept in this module so that a
+  filter on what may be read is added to both.
 - **A filter is applied in both legs**, in the same words. A chunk let
   through by one leg alone is a candidate like any other, so a filter
   missing from one leg is a filter that does not hold.

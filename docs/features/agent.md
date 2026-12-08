@@ -4,7 +4,8 @@
 needs, `search_documents`, `query_table` or both, shows each tool step as
 it runs, and hands what they found to the answering step. Asked for a
 report on a topic, it drafts one instead (`draft_report`): several
-sections, every paragraph cited.
+sections, every paragraph cited. Asked for a summary of one document, it
+writes one instead (`summarize_document`), every sentence cited to a page.
 
 ## What it owns
 
@@ -15,22 +16,26 @@ sections, every paragraph cited.
 - The tools, as the model is given them: `search_documents` wraps the
   retrieval function ([retrieval](retrieval.md)), `query_table` wraps the
   one of [tables](tables.md); neither is rewritten. `draft_report` drafts
-  a report ([below](#a-report)), with free tool choice only.
+  a report ([below](#a-report)), and `summarize_document` writes a summary
+  ([below](#a-summary)), both with free tool choice only.
 - The two graphs, one per mode, and the setting that picks one,
   `FASTAPI_AGENT_MODE` (see `.env.example`). Unset, it follows the chat
   model's provider: `tools` for the hosted model, `router` for a local
   one.
-- No tables and no routes.
+- The summary cache, `summary`: a summary per document, chat model and
+  language ([below](#the-summary-cache)). No routes.
 
 ## The modules
 
 | Module | Holds |
 | ------ | ----- |
 | `graph.py` | `answer_question`; the graph of each mode and its steps; the round limit |
-| `tools.py` | The tools' schemas (`SearchDocuments`, `QueryTable`, `DraftReport`), running the first two, and `Found`: the passages found for one question under their passage handles |
+| `tools.py` | The tools' schemas (`SearchDocuments`, `QueryTable`, `DraftReport`, `SummarizeDocument`), running the first two, and `Found`: the passages found for one question under their passage handles |
 | `report.py` | `draft_report`: a report's plan, its searches, writing and checking each section; the report's limits |
+| `summary.py` | `summarize_document`: finding the document, its pages in runs, the notes, the summary, reading and keeping the cache |
+| `models.py` | The summary cache's table, `Summary`, and `clear_summaries`, which ingestion calls |
 | `rewrite.py` | A follow-up rewritten into a standalone question, and the language it is answered in |
-| `prompt.py` | The agent's instructions, the router's question and schema, the rewrite's, and a report's plan and sections |
+| `prompt.py` | The agent's instructions, the router's question and schema, the rewrite's, a report's plan and sections, and a summary's notes and summary |
 
 ## The two modes
 
@@ -122,6 +127,98 @@ paragraphs citing twelve passages, its fifth planned section left out. "Write a 
 the 19th century." was refused. With the router the same English request
 got an ordinary cited answer, with no `report`.
 
+## A summary
+
+With free tool choice the model is also given `summarize_document`, which
+takes a document as the person named it. It calls it, and nothing else,
+when the person asks for a summary of one document: "Summarise the World
+Development Report 2023 overview" or "لخّص تقرير التنمية في العالم 2023".
+The summary is then the answer, written as the graph's last step
+(`app/agent/summary.py`):
+
+1. **The document.** The name is searched, a `searching` status. The
+   document of the best passage at the document-name threshold
+   (`FASTAPI_DOCUMENT_NAME_THRESHOLDS`, 0.5 for `bge-reranker-v2-m3`) is
+   the one summarised; with none at it the answer is a refusal and no
+   model is asked. A document of more than 40 runs of pages
+   (`MAX_SUMMARY_RUNS`) is refused too, unread.
+2. **The cache.** A summary of that document by this chat model in this
+   language is sent as it was kept: `answering`, each sentence's `token`
+   and `citation` events, `final`. No model is asked.
+3. **Notes, page by page.** Every chunk of the document, in reading
+   order, is read with `document_passages` ([retrieval](retrieval.md))
+   and given a passage handle. Whole pages (a spreadsheet's sheets), in
+   order, go into runs of at most 12,000 characters (`RUN_CHARACTERS`);
+   a page is never split, and one longer than that is a run of its own.
+   For each run a `summarizing` status, with `done` (pages read before
+   this run) and `total` (the document's pages), then the model writes
+   notes on it, each sentence naming the handles it rests on
+   (`NOTES_SCHEMA`). Once every page is read, one more `summarizing`,
+   with `done` equal to `total`: long notes are condensed after it.
+4. **The summary.** The notes are shown under the handles they cite: each
+   handle holds the notes that rest on its passage. Notes longer than one
+   run are first condensed the same way, a run of handles at a time, at
+   most three times (`MAX_CONDENSE_ROUNDS`). Then the summary is written
+   and checked by the answering step, `answer_from_passages`, as an
+   answer is: `answering`, each sentence's `token` and `citation`
+   events, `final`.
+
+What is checked:
+
+- **A note's handle not shown for its run is dropped**, and a note left
+  with none is not kept. A note cannot cite a page of another run.
+- **The summary's sentences follow ADR 2**, as an answer's do: a handle
+  not shown is stripped, a sentence left without one makes the answer
+  retried once, and then refused. Unlike a report's paragraphs, an
+  uncited sentence is not simply dropped: a summary is an answer, and the
+  ticket asks for the existing rule.
+- **A citation is of the document's own passage**: its page and the start
+  of its text, not the notes shown under its handle
+  (`answer_from_passages`'s `citing`).
+
+### The summary cache
+
+One row per document, chat model (`chat_model_name`: provider and model
+name, `anthropic:claude-opus-5-5`) and language, unique together. It keeps
+the `final`'s answer, sentences and citations, and the ids of the chunks
+cited.
+
+- **A summary is kept before its `final` is sent**, in the request's
+  session: the route writes the turn to the same session once it has the
+  `final`, and two writers on one session at once fail.
+- **A refusal is not kept.** The next request tries again, and reads the
+  whole document again.
+- **A summary that cannot be kept is still sent.** If writing the cache
+  fails, the failure is logged, the session rolled back and the `final`
+  sent: the cache saves work, and the summary passed its checks.
+- **Re-ingesting a document deletes its summaries.** `extract` and
+  `extract_spreadsheet` call `clear_summaries` in the transaction that
+  replaces the pages ([ingestion](ingestion.md)). As a second guard, a
+  summary whose cited chunks no longer all exist is not served and is
+  replaced; re-ingestion always gives chunks new ids.
+- **The language is part of the key** (the maintainer's decision): an
+  English summary is not served for an Arabic request.
+- **The eval harness does not use the cache**: it passes no
+  `chat_model_name`, so a summary item is written every time.
+
+Run by hand with `claude-opus-5-5`, `FASTAPI_DEBUG=true uv run fastapi
+dev`, the manifest's documents ingested (2026-12-08):
+
+- "Summarise the World Development Report 2023 overview on migrants and
+  refugees." read 41 pages in 12 runs and gave 11 sentences, every one
+  cited, to 16 pages of `wb-wdr-2023-overview-en`, in 2 min 46 s (80,390
+  input tokens, 16,494 output). The same request again was sent from the
+  cache, the same answer and citations, the only model call the tool
+  choice (1,699 input tokens).
+- The Arabic request "لخّص نظرة عامة على تقرير التنمية في العالم 2023 عن
+  المهاجرين واللاجئين." summarised the Arabic edition,
+  `wb-wdr-2023-overview-ar`, in Arabic: 10 sentences cited to 18 pages,
+  in 3 min 51 s.
+- "Summarise the annual report of the Lunar Mining Corporation." and
+  "لخّص التقرير السنوي لشركة التعدين القمرية." are refused after their
+  search, with no model asked. With the question threshold in their place
+  the English one summarised the World Development Report 2026 instead.
+
 ## A follow-up
 
 `answer_question` takes the conversation's earlier turns (`history`) when
@@ -182,7 +279,10 @@ judges. The call's tokens count in `final.usage`.
 - **Every step in the stream is one the contract has.** A search is
   `searching` and a query `querying`, however many the model makes; the
   web app shows its generic text for `querying`. A report's plan has no
-  step; each of its searches is `searching`, its writing `answering`.
+  step; each of its searches is `searching`, its writing `answering`. A
+  summary's search for its document is `searching`, each run of its pages
+  `summarizing` with `done` and `total`, and its writing `answering`;
+  condensing long notes has no step of its own.
 - **A report's text is the model's, so it is flattened.** Each heading
   and paragraph becomes one line, with no `#` at its start, and a mark at
   a paragraph's start that would open a block (a code fence, an HTML
@@ -226,6 +326,50 @@ judges. The call's tokens count in `final.usage`.
   every search, one more call for most questions with a local model, to
   serve a rare request. With the router a report request is answered as
   a question.
+- **A summary only with free tool choice** (the maintainer's decision),
+  for the reason a report is: with the router a summary request is
+  answered as a question.
+- **The document is found by searching its name** (the maintainer's
+  decision). Rejected: listing every document's id and title in the
+  agent's instructions, 50 to 200 lines in every question's prompt for a
+  rare request; and a `document_id` field on the request, which the web
+  app has no way to fill.
+- **A summary is an answer**: `answer`, `sentences` and `citations`, no
+  new field in `final` (the maintainer's decision). Sentences carry their
+  own citations already; a report needs `report` only for its headings.
+- **`summarizing` is a new step, with `done` and `total`** (the
+  maintainer's decision), the one change to the stream contract this
+  feature makes. A long document takes minutes, and `answering` repeated
+  with no count would look like a hang. Both fields are null for the
+  other steps.
+- **Pages are read in runs, not one call per page** (the maintainer's
+  decision). One call a page would make a 41-page overview 41 calls; in
+  runs of 12,000 characters it was 12. A run's size is what fits the local
+  model's 16,384-token context with the instructions and the reply, in
+  Arabic too.
+- **A document is found by a threshold of its own, not a question's**
+  (the maintainer's decision). The question threshold, 0.005, is set low
+  so that answerable questions get through, and a name that matches no
+  document passed it: "the annual report of the Lunar Mining Corporation"
+  scored 0.005 against the World Development Report 2026, and that report
+  was summarised in its place. Re-ranker scores of 11 names against the
+  corpus with `bge-reranker-v2-m3` (2026-12-08):
+
+  | Names | Best passage's score |
+  | --- | --- |
+  | A document's own name, English or Arabic ("the World Development Report 2026", "تقرير التنمية في العالم 2023", "Example Water Authority Annual Report 2023") | 0.71 to 1.00 |
+  | A name matching no document, English or Arabic ("the Mars colonisation plan 2090", "التقرير السنوي لشركة التعدين القمرية") | 0.001 to 0.006 |
+
+  0.5 sits between the two, per re-ranker model as the question
+  thresholds are (`FASTAPI_DOCUMENT_NAME_THRESHOLDS`). Rejected: asking
+  the model whether the document found is the one named, one more call
+  for every summary; and a constant in the code, which would hold for one
+  re-ranker's scale only.
+- **The notes are shown under the passage handles they cite**, not under
+  handles of their own. The summary then cites the document's own
+  handles, so a citation is made only from a handle that was shown and
+  resolves to one page (ADR 2); a handle per note would have to be turned
+  into several pages after the fact.
 - **A report is a `final` with one more field, not a new event.**
   `answer` and `sentences` keep their meaning, so the eval harness, kept
   turns and today's web app read a report as an answer of paragraphs;
@@ -271,6 +415,32 @@ judges. The call's tokens count in `final.usage`.
   as for answers; the eval dataset has no report items yet.
 - **With the router there is no report.** A local model's report request
   gets an ordinary answer.
+- **With the router there is no summary either**, for the same reason; a
+  summary request gets an ordinary cited answer.
+- **The document-name threshold was measured, not tuned**: on 11 names
+  against the corpus, not on the tuning set, and the eval dataset has no
+  summary items. A real document named in words far from its text (a
+  nickname, an acronym) may score under 0.5 and be refused.
+- **A first summary is slow and costs a call per run.** The 41-page
+  overview above took 2 min 46 s and 96,884 tokens with the hosted model;
+  with the local model it has not been run. Kept summaries cost only the
+  tool choice. Every document can be summarised once per chat model and
+  language, so what the cache can cost is bounded by the corpus. A
+  summary that ends in a refusal is not kept, so asking for it again costs
+  the whole document again: unlike a question, a summary's cost grows with
+  the length of its document, not with `MAX_TOOL_CALLS`. So a document
+  of more than 40 runs (about 480,000 characters; the longest in the
+  corpus, a 63-page overview, is far under it) is refused without being
+  read (`MAX_SUMMARY_RUNS`), as security review asked: the refusal says
+  the documents do not contain an answer, which for such a document is
+  not the reason. Notes are not kept for a refused summary.
+- **A page longer than a run is sent whole**, on its own. No page of the
+  corpus is near 12,000 characters, but one that is could overflow the
+  local model's context.
+- **Notes still longer than one run after three condensing rounds** are
+  sent as they are; for the corpus's documents one round has been enough.
+- **Two requests for the same summary at once both write it**; the second
+  replaces the first. Neither waits for the other.
 - **Limits per question, whatever the model asks for**: four rounds of
   tool choice (`MAX_TOOL_ROUNDS`), six tool calls (`MAX_TOOL_CALLS`; a call
   past them is answered as not run) and 16 passages (`MAX_PASSAGES`; a
@@ -351,6 +521,26 @@ scripts:
   search finds anything (English and Arabic) and when no section is
   written; a plan that is not one; an empty topic; a cut-off plan or
   section; a report kept with its turn.
+- `test_summarize_document.py`: a summary with every sentence cited to
+  its page, the citation of the document's own passage; a second request
+  served from the cache with no model call; an Arabic request not served
+  the English summary, written in Arabic and cited to the Arabic
+  document; a spreadsheet summarised sheet by sheet; a `summarizing` step
+  for each run of pages with its counts, and a last one once all are
+  read; notes too long for one call condensed, and condensing stopped
+  after its rounds when notes never get shorter; a summary sent though
+  keeping it failed; a name nothing matches, refused
+  with no model call; a summary citing only a handle it was not shown,
+  retried then refused and not kept; a note citing a handle of another
+  run, not shown under it; notes cut off at the output limit, an error;
+  a document longer than a summary may read, refused unread; a name
+  matching no document, in English and Arabic, refused though a passage
+  passes the question threshold;
+  a summary kept for one chat model not served for another;
+  re-ingesting a PDF and a spreadsheet clears their summaries; a kept
+  summary whose chunks are gone, not served.
+- `test_summary_runs.py`: unit tests of pages put into runs, whole and in
+  order.
 - `test_report_plan.py`: unit tests of the sections kept from a plan, of
   the one-line text of headings and paragraphs, and of the block marks
   escaped in the Markdown, in both scripts' digits.
@@ -359,7 +549,7 @@ scripts:
 - `test_fixed_router.py`: a question the router sends to the documents,
   or answers with no route, is answered with no query; no table found
   means no route asked; a table question queries one table once; a report
-  request is answered as a question.
+  request is answered as a question, and so is a summary request.
 
 The answering tests (`tests/answering/`) run in the router mode, the
 tests' default in `tests/conftest.py`, and cover the table route.
