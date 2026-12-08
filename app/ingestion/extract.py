@@ -11,7 +11,8 @@ of the corpus (ADR 8). The stage reports which pages fail and why.
 
 Running it again for the same document id replaces that document's pages
 and tables, and with them its chunks and embeddings, which belong to pages
-and tables that no longer exist. It runs neither of the later stages.
+and tables that no longer exist, and its cached summaries. It runs neither
+of the later stages.
 """
 
 import hashlib
@@ -25,6 +26,7 @@ from asyncer import asyncify
 from sqlmodel import col, delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.agent.models import clear_summaries
 from app.ingestion.grade import PageGrade, grade_page
 from app.ingestion.models import PDF, Document, Page, Sheet
 from app.ingestion.text import normalise
@@ -189,6 +191,8 @@ async def extract(session: AsyncSession, path: Path, details: DocumentDetails) -
     await session.flush()
 
     await drop_tables(session, details.id)
+    # Written from the pages about to be replaced.
+    await clear_summaries(session, details.id)
     # The database cascades these to the catalogue, the chunks and their
     # embeddings. A sheet is left only by a document once a spreadsheet.
     await session.exec(delete(Page).where(col(Page.document_id) == details.id))

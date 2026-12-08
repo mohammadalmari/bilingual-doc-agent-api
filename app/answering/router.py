@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.agent.graph import FAILED, answer_question
 from app.agent.rewrite import PastTurn
-from app.answering.chat_model import ChatModelDep
+from app.answering.chat_model import ChatModelDep, chat_model_name
 from app.answering.events import ErrorEvent, FinalEvent
 from app.conversations.service import ConversationNotFoundError, history, record_turn
 from app.core.database import SessionDep
@@ -86,8 +86,11 @@ async def ask(
     The response is a stream of server-sent events, each with JSON data:
 
     - `status`: the step that is running: `searching` for each search of
-      the documents, `querying` for each query of a table found, and
-      `answering` once the answer is being written.
+      the documents, `querying` for each query of a table found,
+      `summarizing` for each run of a document's pages read for a summary
+      (with `done` and `total`, pages read so far and pages in all; null
+      for the other steps), and `answering` once the answer is being
+      written.
     - `token`: a piece of answer text, in order.
     - `citation`: a citation of the sentence just streamed: the passage's
       handle, the document's id and title, the locator (the physical page,
@@ -113,6 +116,17 @@ async def ask(
     with free tool choice (`FASTAPI_AGENT_MODE=tools`); with the router a
     report request is answered as a question.
 
+    Asked for a summary of one document ("Summarise the water authority's
+    annual report"), the answer is that document's summary, each sentence
+    cited to its page: a `searching` status for finding the document, a
+    `summarizing` status for each run of its pages, then the summary as an
+    answer is sent. The document is the one whose passage best matches the
+    name given; with none close enough, the answer is a refusal. A summary
+    is kept per document, chat model and language, so the same request
+    again is sent at once, until the document is re-ingested. Only with
+    free tool choice; with the router a summary request is answered as a
+    question.
+
     A stream ends with exactly one `final` or one `error`. A question that
     ends in an `error` is not kept: without `thread_id`, no conversation is
     started.
@@ -127,6 +141,7 @@ async def ask(
         configurations=FullTextConfigurations.from_settings(settings),
         mode=settings.agent_mode,
         history=earlier,
+        chat_model_name=chat_model_name(settings),
     ):
         if isinstance(event, FinalEvent):
             try:

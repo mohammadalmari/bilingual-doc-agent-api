@@ -39,6 +39,13 @@ reference (`/docs`); the order is fixed here:
    passage it rests on
 4. one `final`
 
+A summary ([agent](agent.md#a-summary)) adds one step: `searching` for
+the document, then a `status` `summarizing` for each run of the
+document's pages, with `done` (pages read before the run) and `total`
+(pages in all), and one more with `done` equal to `total` once every page
+is read, then 2 to 4. `done` and `total` are null for every other
+step. A summary served from the cache has `searching`, then 2 to 4.
+
 A report ([agent](agent.md#a-report)) has the same events: a `searching`
 status for each section's search, `answering`, then for each paragraph its
 `token` (with the section's heading before its first paragraph) and its

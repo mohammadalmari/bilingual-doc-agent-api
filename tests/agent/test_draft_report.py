@@ -10,8 +10,6 @@ The model's sections are untrusted, as its answers are: a paragraph citing
 a handle it was not shown is the attack here.
 """
 
-import re
-from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -20,6 +18,7 @@ from httpx import AsyncClient
 
 from app.agent import tools
 from app.retrieval.reranker import get_reranker
+from tests.agent.conftest import WordReranker
 from tests.answering.conftest import Say, ScriptedChatModel, shown_passages
 from tests.helpers import CONVERSATIONS, Event, ask, named
 
@@ -40,19 +39,6 @@ ARABIC_REFUSAL = "لا تحتوي الوثائق على إجابة عن هذا �
 @pytest.fixture(scope="module")
 def settings_overrides() -> dict[str, Any]:
     return {"agent_mode": "tools"}
-
-
-class WordReranker:
-    """
-    Scores a passage close to a search only when they share a word of three
-    letters or more, so that a search finds what it names and nothing else.
-    """
-
-    async def score(self, question: str, texts: Sequence[str]) -> list[float]:
-        words = set(re.findall(r"\w{3,}", question.casefold()))
-        return [
-            0.9 if words & set(re.findall(r"\w{3,}", text.casefold())) else 0.0001 for text in texts
-        ]
 
 
 @pytest.fixture(autouse=True)

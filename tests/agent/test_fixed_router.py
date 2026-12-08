@@ -101,3 +101,18 @@ async def test_a_report_asked_of_the_router_is_answered_as_a_question(
     assert final["refusal"] is False
     assert final["report"] is None
     assert chat_model.plans_asked == []
+
+
+async def test_a_summary_asked_of_the_router_is_answered_as_a_question(
+    client: AsyncClient, english_report: str, chat_model: ScriptedChatModel
+) -> None:
+    """The router has no `summarize_document`: a summary request gets an ordinary answer."""
+    chat_model.script = [PIPELINE]
+    chat_model.summary_notes = [PIPELINE]
+
+    events = await ask(client, "Summarise the authority's report on its pipeline work.")
+
+    assert steps(events) == ["searching", "answering"]
+    [final] = named(events, "final")
+    assert final["refusal"] is False
+    assert chat_model.notes_asked == []

@@ -147,7 +147,7 @@ documents, so the same holds for it):
 
 | Stage | Reads | Running it again |
 | ----- | ----- | ---------------- |
-| `extract` | The PDF | Keeps the document's id, replaces its pages. The chunks and embeddings of the old pages go with them |
+| `extract` | The PDF | Keeps the document's id, replaces its pages. The chunks and embeddings of the old pages go with them, and so do the document's cached summaries ([agent](agent.md#the-summary-cache)) |
 | `chunk` | The stored pages | Replaces the chunks. Their embeddings go with them. The PDF is not read |
 | `embed` | The stored chunks | Embeds only chunks with no embedding under the configured model. Pages and chunks are not touched |
 

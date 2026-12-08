@@ -90,8 +90,14 @@ class StatusEvent(BaseModel):
 
     event: ClassVar[str] = "status"
 
-    # `querying`: a query is running over an extracted table.
-    step: Literal["searching", "querying", "answering"]
+    # `querying`: a query is running over an extracted table. `summarizing`:
+    # a document's pages are being read for its summary.
+    step: Literal["searching", "querying", "summarizing", "answering"]
+    # For `summarizing` only: how many of the document's pages (a
+    # spreadsheet's sheets) have been read, of how many. None for the
+    # other steps.
+    done: int | None = None
+    total: int | None = None
 
 
 class TokenEvent(BaseModel):

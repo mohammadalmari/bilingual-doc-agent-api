@@ -12,6 +12,7 @@ rank fusion. The best of the merged list are then scored against the
 question by the re-ranker, and its order is the one returned.
 """
 
+import math
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
@@ -314,3 +315,57 @@ async def retrieve(
     ]
     passages.sort(key=lambda passage: passage.score, reverse=True)
     return passages[:limit]
+
+
+# Every chunk of one document, in reading order: a PDF's by page and place
+# on it, a spreadsheet's by sheet.
+_DOCUMENT_CHUNKS = text(
+    """
+    SELECT chunk.id, chunk.text, document.id, document.title_en, document.title_ar,
+           page.number, page.label, sheet.name, extracted_table.first_row,
+           extracted_table.last_row, extracted_table.id
+    FROM chunk
+    LEFT JOIN page ON page.id = chunk.page_id
+    LEFT JOIN sheet ON sheet.id = chunk.sheet_id
+    JOIN document ON document.id = coalesce(page.document_id, sheet.document_id)
+    LEFT JOIN extracted_table ON extracted_table.id = chunk.table_id
+    WHERE document.id = :document_id
+    ORDER BY page.number, sheet.position, chunk.start_offset, chunk.id
+    """
+)
+
+
+async def document_passages(session: AsyncSession, document_id: str) -> list[Passage]:
+    """
+    Every chunk of one document, in reading order, as passages: what a
+    summary of the whole document is written from. Empty for a document
+    that is not in the corpus (unknown, or kept out by its extraction
+    grade, which leaves it no chunks).
+
+    The other path to chunks besides `retrieve`, and the only one that is
+    not a search: kept here so that a filter on what may be read is added
+    to both. Ends the session's transaction, as `retrieve` does.
+
+    Each passage's score is infinite: it was not found by a question, but
+    chosen whole, and is above any threshold.
+    """
+    connection = await session.connection()
+    rows = (await connection.execute(_DOCUMENT_CHUNKS, {"document_id": document_id})).all()
+    await session.rollback()
+    return [
+        Passage(
+            chunk_id=row[0],
+            text=row[1],
+            document_id=row[2],
+            title_en=row[3],
+            title_ar=row[4],
+            location=(
+                PageLocation(number=row[5], label=row[6])
+                if row[7] is None
+                else SheetLocation(sheet=row[7], first_row=row[8], last_row=row[9])
+            ),
+            score=math.inf,
+            table_id=row[10],
+        )
+        for row in rows
+    ]

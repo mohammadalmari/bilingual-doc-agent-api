@@ -9,6 +9,9 @@ question is one for a table (the fixed router) are the agent's decisions,
 recorded apart in `decisions`. Rewriting a follow-up into a standalone
 question is recorded in `rewrites_asked`. A report's plan and the writing
 of each of its sections are recorded in `plans_asked` and `sections_asked`.
+A summary's notes on each run of pages are recorded in `notes_asked`; the
+summary itself is written as an answer is, from `script`, and recorded in
+`prompts`.
 """
 
 import json
@@ -144,9 +147,17 @@ class ScriptedChatModel(BaseChatModel):
     # What each plan and each section was asked from, one entry per call.
     plans_asked: list[str] = Field(default_factory=list)
     sections_asked: list[str] = Field(default_factory=list)
+    # A summary's notes: each Say is written for a run of pages that shows
+    # a passage holding one of its phrases, citing those passages, and its
+    # `handles` as given. Says with no phrase are written for every run.
+    summary_notes: list[Say] = Field(default_factory=list)
+    # What each run of pages' notes were asked from, one entry per call.
+    notes_asked: list[str] = Field(default_factory=list)
+    # Why it says it stopped writing a run of pages' notes.
+    notes_finish_reason: str = "stop"
     # What this copy of the model is for: set by `bind_tools` and by asking
     # for the router's or the rewrite's schema.
-    role: Literal["answer", "route", "tools", "rewrite", "plan", "section"] = "answer"
+    role: Literal["answer", "route", "tools", "rewrite", "plan", "section", "notes"] = "answer"
 
     @property
     @override
@@ -166,6 +177,8 @@ class ScriptedChatModel(BaseChatModel):
             return self.model_copy(update={"role": "plan"}) | JsonOutputParser()
         if isinstance(schema, dict) and schema.get("title") == "ReportSection":
             return self.model_copy(update={"role": "section"}) | JsonOutputParser()
+        if isinstance(schema, dict) and schema.get("title") == "SummaryNotes":
+            return self.model_copy(update={"role": "notes"}) | JsonOutputParser()
         return self | JsonOutputParser()
 
     @override
@@ -194,6 +207,9 @@ class ScriptedChatModel(BaseChatModel):
         finish_reason = self.finish_reason
         if self.role == "rewrite":
             self.rewrites_asked.append(prompt)
+        elif self.role == "notes":
+            self.notes_asked.append(prompt)
+            finish_reason = self.notes_finish_reason
         elif self.role in ("plan", "section"):
             (self.plans_asked if self.role == "plan" else self.sections_asked).append(prompt)
             finish_reason = (
@@ -275,6 +291,8 @@ class ScriptedChatModel(BaseChatModel):
             return json.dumps({"sections": planned}, ensure_ascii=False)
         if self.role == "section":
             return self._section(prompt)
+        if self.role == "notes":
+            return self._notes(prompt)
         if _SHOWN_TABLE.search(prompt):
             assert self.sql is not None, "The model was asked for a query: script its `sql`"
             return json.dumps({"sql": self.sql}, ensure_ascii=False)
@@ -298,6 +316,16 @@ class ScriptedChatModel(BaseChatModel):
             ]
             paragraphs.append({"text": say.text, "handles": [*cited, *say.handles]})
         return json.dumps({"paragraphs": paragraphs}, ensure_ascii=False)
+
+    def _notes(self, prompt: str) -> str:
+        shown = shown_passages(prompt)
+        sentences = []
+        for say in self.summary_notes:
+            cited = [handle for phrase in say.citing for handle, text in shown if phrase in text]
+            if say.citing and not cited:
+                continue
+            sentences.append({"text": say.text, "handles": [*cited, *say.handles]})
+        return json.dumps({"sentences": sentences}, ensure_ascii=False)
 
     def _rewrite(self, prompt: str) -> str:
         if self.raw_rewrite is not None:

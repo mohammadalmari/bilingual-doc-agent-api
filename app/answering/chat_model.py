@@ -67,6 +67,14 @@ def build_chat_model(settings: Settings) -> BaseChatModel:
             )
 
 
+def chat_model_name(settings: Settings) -> str:
+    """
+    The chat model as what it writes is kept by: its provider and name. A
+    summary written by one model is not served for another.
+    """
+    return f"{settings.chat_model_provider}:{settings.chat_model}"
+
+
 def get_chat_model(request: Request) -> BaseChatModel:
     """The app's one chat model, made by the lifespan in ``app.main``."""
     # `app.state` is untyped; the lifespan is the only thing that sets this.
