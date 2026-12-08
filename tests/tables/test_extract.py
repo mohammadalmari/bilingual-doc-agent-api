@@ -321,7 +321,7 @@ def test_a_sheet_of_many_distinct_names_is_described_in_one_chunk_quickly(
     assert read.table is not None
 
     started = time.monotonic()
-    description = describe_table("Customers", read.table)
+    description = describe_table('sheet "Customers"', read.table)
 
     assert time.monotonic() - started < 2
     assert estimated_tokens(description) <= MAX_CHUNK_TOKENS

@@ -8,6 +8,8 @@ The documents of the sources manifest, in the order they are worked on:
     uv run python -m app.ingestion ingest     # extract, chunk and embed each
     uv run python -m app.ingestion sources    # write the sources list
 
+    uv run python -m app.ingestion review-tables   # a page to check PDF tables by hand
+
 One stage at a time, for any PDF:
 
     uv run python -m app.ingestion extract report.pdf --id report-2023 --title-en "..."
@@ -30,8 +32,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.database import create_engine, create_session_factory
 from app.core.settings import Settings, get_settings
+from app.core.settings.environment import ROOT_DIR
 from app.ingestion.chunk import chunk
-from app.ingestion.corpus import NotDownloadedError, grade_documents, ingest_documents
+from app.ingestion.corpus import (
+    NotDownloadedError,
+    grade_documents,
+    ingest_documents,
+    verified_path,
+)
 from app.ingestion.download import DownloadError, download
 from app.ingestion.embed import describe_embedded, embed
 from app.ingestion.embedder import Embedder, SentenceTransformerEmbedder
@@ -43,10 +51,15 @@ from app.ingestion.manifest import (
     load_manifest,
     render_sources_list,
 )
+from app.ingestion.models import PDF
 from app.ingestion.text import FullTextConfigurations
+from app.tables.review import render_review, sample_tables
 
 # The sub-commands that work from the manifest without the database.
-_OFFLINE = ("download", "grade", "sources")
+_OFFLINE = ("download", "grade", "sources", "review-tables")
+
+# Where `review-tables` writes its page unless told otherwise.
+REVIEW_PAGE = ROOT_DIR / "data" / "review" / "pdf-tables.html"
 
 type Stage = Callable[[AsyncSession], Awaitable[str]]
 
@@ -87,6 +100,15 @@ def _parser() -> argparse.ArgumentParser:
         "--check", action="store_true", help="only say whether the sources list is up to date"
     )
     sources.add_argument("--manifest", type=Path, default=MANIFEST, help=argparse.SUPPRESS)
+
+    review = stages.add_parser(
+        "review-tables",
+        help="write a page showing PDF tables beside their extraction, to check by hand",
+    )
+    review.add_argument("--out", type=Path, default=REVIEW_PAGE, help="where to write the page")
+    review.add_argument("--per-document", type=int, default=2, help="tables from each PDF")
+    review.add_argument("--limit", type=int, default=15, help="tables in all")
+    review.add_argument("--manifest", type=Path, default=MANIFEST, help=argparse.SUPPRESS)
     return parser
 
 
@@ -146,6 +168,18 @@ def _offline(
             return f"{path} matches the manifest"
         path.write_text(rendered, encoding="utf-8")
         return f"wrote {path} ({len(manifest.document)} documents)"
+    if arguments.stage == "review-tables":
+        # Only the PDFs are read: a spreadsheet not downloaded stops nothing.
+        documents = [document for document in manifest.document if document.kind == PDF]
+        paths = {
+            document.id: verified_path(document, settings.sources_dir) for document in documents
+        }
+        sample = sample_tables(
+            documents, paths, per_document=arguments.per_document, limit=arguments.limit
+        )
+        arguments.out.parent.mkdir(parents=True, exist_ok=True)
+        arguments.out.write_text(render_review(sample), encoding="utf-8")
+        return f"wrote {arguments.out} ({len(sample)} tables)"
     documents = manifest.select(arguments.document)
     if arguments.stage == "download":
         lines = download(

@@ -1,7 +1,8 @@
 """
 Stage two: cut each page's text into chunks, tag each with its language and
-index it for full-text search. Each extracted table of a spreadsheet becomes
-one chunk too, of its description, so that search can find the table.
+index it for full-text search. Each extracted table, of a spreadsheet's
+sheet or a PDF's page, becomes one chunk too, of its description, on its
+sheet or page, so that search can find the table.
 
 A chunk never leaves its page (ADR 1), so a citation to a chunk is a
 citation to one page. A document with a page that failed its extraction
@@ -295,24 +296,28 @@ async def _chunk_tables(
 ) -> int:
     """
     One chunk per extracted table of the document: its description, which
-    already fits in one. The sheet's name is its heading.
+    already fits in one, on the table's sheet or page. A sheet's name is its
+    table's heading; a page's table has none.
     """
     tables = (
         await session.exec(
             select(ExtractedTable, Sheet)
-            .join(Sheet, col(Sheet.id) == col(ExtractedTable.sheet_id))
+            .outerjoin(Sheet, col(Sheet.id) == col(ExtractedTable.sheet_id))
             .where(ExtractedTable.document_id == document_id)
-            .order_by(col(Sheet.position))
+            .order_by(
+                col(Sheet.position), col(ExtractedTable.page_id), col(ExtractedTable.page_position)
+            )
         )
     ).all()
     rows = [
         {
-            "sheet_id": sheet.id,
+            "sheet_id": table.sheet_id,
+            "page_id": table.page_id,
             "table_id": table.id,
             "start_offset": 0,
             "end_offset": len(table.description),
             "text": table.description,
-            "heading": sheet.name,
+            "heading": sheet.name if sheet is not None else None,
             "language": chunk_language(table.description),
             "search_vector": search_vector(table.description, configurations),
         }

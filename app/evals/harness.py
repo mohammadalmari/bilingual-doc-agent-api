@@ -30,7 +30,7 @@ from app.ingestion.embedder import Embedder
 from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import Reranker
 from app.retrieval.service import PageLocation, Passage, retrieve
-from app.tables.rows import SheetNotFoundError, SheetRows, sheet_rows
+from app.tables.rows import SheetNotFoundError, TableRows, sheet_rows
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def _distinct(places: Sequence[Place]) -> list[Place]:
 SUPPORT_ROWS = 100
 
 
-def _rows_text(found: SheetRows) -> str:
+def _rows_text(found: TableRows) -> str:
     """The cited rows as the judge reads them, one line each under the headers."""
     headers = [column.header or column.name for column in found.table.columns]
     lines = [f'Rows {found.first_row} to {found.last_row} of sheet "{found.table.sheet}":']

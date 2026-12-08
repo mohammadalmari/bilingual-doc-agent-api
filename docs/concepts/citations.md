@@ -47,7 +47,8 @@ chunk has one page.
 
 A spreadsheet's sheet becomes a table whose rows keep the sheet row they
 came from, `source_row`. A table is one chunk on its sheet, covering all
-its rows ([tables](../features/tables.md)).
+its rows ([tables](../features/tables.md)). A table found on a PDF page
+is one chunk on that page, and is cited to the page like any of its text.
 
 ### For a question
 
@@ -55,7 +56,8 @@ Retrieval returns passages, each with its chunk's text, the document's id
 and titles, and the page's number and label, or the sheet and its rows.
 When the best passage is a table, answering first replaces it with the
 result of a query the model wrote over the table, under the same handle;
-the rows the result came from become the passage's rows. Answering labels them `P1`,
+the rows the result came from become the passage's rows (a PDF table's
+passage keeps its page). Answering labels them `P1`,
 `P2`, … and shows the model only `<passage handle="P1">` and the text.
 
 The model returns sentences, each with a list of handles. For each

@@ -1,6 +1,7 @@
 """
 The rows a sheet locator points at: what a person checks a spreadsheet
-citation against.
+citation against. Also the first rows of any extracted table, which the
+model is shown to write a query from.
 
 Read as the app, not through `query_table`: the statement is ours, built
 from the catalogue's own table and column names, and the only values from
@@ -32,7 +33,7 @@ class SheetNotFoundError(Exception):
 
 
 @dataclass(frozen=True)
-class SheetRows:
+class TableRows:
     table: CatalogueEntry
     # The range asked for, cut to the table's own rows.
     first_row: int
@@ -75,7 +76,7 @@ async def sheet_rows(
     last_row: int,
     *,
     limit: int = MAX_ROWS,
-) -> SheetRows:
+) -> TableRows:
     """
     The extracted table's rows from `first_row` to `last_row` of the named
     sheet, both included, in the sheet's order: at most `limit` of them.
@@ -84,10 +85,20 @@ async def sheet_rows(
     entry = await sheet_entry(session, document_id, sheet)
     if entry is None:
         raise SheetNotFoundError(sheet)
+    return await table_rows(session, entry, first_row, last_row, limit=limit)
+
+
+async def table_rows(
+    session: AsyncSession, entry: CatalogueEntry, first_row: int, last_row: int, *, limit: int
+) -> TableRows:
+    """
+    An extracted table's rows from `first_row` to `last_row` by source row,
+    both included, in order: at most `limit` of them.
+    """
     first, last = max(first_row, entry.first_row), min(last_row, entry.last_row)
     if first > last:
         # Outside the table: the range as asked, with no rows in it.
-        return SheetRows(entry, first_row, last_row, [], truncated=False)
+        return TableRows(entry, first_row, last_row, [], truncated=False)
     table = _table(entry.name, entry.columns)
     source = table.c[SOURCE_ROW]
     connection = await session.connection()
@@ -96,7 +107,7 @@ async def sheet_rows(
     )
     fetched = result.all()
     rows = [(int(row[0]), [cell_value(value) for value in row[1:]]) for row in fetched[:limit]]
-    return SheetRows(
+    return TableRows(
         table=entry,
         first_row=first,
         last_row=last,

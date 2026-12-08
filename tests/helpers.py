@@ -57,6 +57,17 @@ REGIONAL_FIGURES = DocumentDetails(id="example-regional-figures-2023", title_en=
 SPENDING_TABLE = "example_regional_figures_2023_sheet_1"
 CITIES_TABLE = "example_regional_figures_2023_sheet_2"
 
+# The fixture PDF with ruled tables. tests/fixtures/make_tables_report.py
+# wrote it and says what is on which page: an English table on page 3
+# (printed "2") and an Arabic one on page 4 (printed "3").
+TABLES_REPORT_PDF = Path(__file__).parent / "fixtures" / "tables-report.pdf"
+TABLES_REPORT_TITLE = "Example Water Authority Treatment Report 2023"
+TABLES_REPORT = DocumentDetails(id="example-treatment-report-2023", title_en=TABLES_REPORT_TITLE)
+# Its tables' names in the extracted schema: the document id, the page and
+# the table's place on it.
+PLANTS_TABLE = "example_treatment_report_2023_page_3_table_1"
+ARABIC_PLANTS_TABLE = "example_treatment_report_2023_page_4_table_1"
+
 # The full-text configurations the settings name by default, for tests that
 # call the chunk stage or the retrieval function themselves.
 FULL_TEXT = FullTextConfigurations(arabic="arabic", english="english")

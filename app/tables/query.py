@@ -205,7 +205,11 @@ class CatalogueEntry:
     document_id: str
     title_en: str | None
     title_ar: str | None
-    sheet: str
+    # Where it is: a sheet by its name, or a PDF page, from 1, with the
+    # label printed on it. One of the two.
+    sheet: str | None
+    page: int | None
+    page_label: str | None
     # Its name in the extracted schema.
     name: str
     columns: list[TableColumn]
@@ -214,14 +218,20 @@ class CatalogueEntry:
     row_count: int
     description: str
 
+    @property
+    def place(self) -> str:
+        """Where the table is, as words: `sheet "Spending"`, `page 12`."""
+        return f'sheet "{self.sheet}"' if self.sheet is not None else f"page {self.page}"
+
 
 _CATALOGUE = """
     SELECT extracted_table.id, document.id, document.title_en, document.title_ar,
-           sheet.name, extracted_table.name, extracted_table.columns,
-           extracted_table.first_row, extracted_table.last_row,
+           sheet.name, page.number, page.label, extracted_table.name,
+           extracted_table.columns, extracted_table.first_row, extracted_table.last_row,
            extracted_table.row_count, extracted_table.description
     FROM extracted_table
-    JOIN sheet ON sheet.id = extracted_table.sheet_id
+    LEFT JOIN sheet ON sheet.id = extracted_table.sheet_id
+    LEFT JOIN page ON page.id = extracted_table.page_id
     JOIN document ON document.id = extracted_table.document_id
 """
 
@@ -233,15 +243,17 @@ def _entry(row: Any) -> CatalogueEntry:
         title_en=row[2],
         title_ar=row[3],
         sheet=row[4],
-        name=row[5],
+        page=row[5],
+        page_label=row[6],
+        name=row[7],
         columns=[
             TableColumn(name=column["name"], header=column["header"], type=column["type"])
-            for column in row[6]
+            for column in row[8]
         ],
-        first_row=row[7],
-        last_row=row[8],
-        row_count=row[9],
-        description=row[10],
+        first_row=row[9],
+        last_row=row[10],
+        row_count=row[11],
+        description=row[12],
     )
 
 
@@ -277,15 +289,15 @@ class TableResult:
     # not among them; it is in `source_rows`.
     columns: list[str]
     rows: list[list[ResultValue]]
-    # Each row's row in the sheet, when the rows are the table's own. None
-    # when the query computed its rows.
+    # Each row's source row, when the rows are the table's own. None when
+    # the query computed its rows.
     source_rows: list[int] | None
     # Whether there were more rows than the limit, which were not read.
     truncated: bool
 
     @property
     def first_row(self) -> int:
-        """The first sheet row the result rests on: its own, or the table's."""
+        """The first source row the result rests on: its own, or the table's."""
         return min(self.source_rows) if self.source_rows else self.table.first_row
 
     @property

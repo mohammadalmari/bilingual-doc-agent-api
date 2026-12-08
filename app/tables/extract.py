@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import sqlglot
 from asyncer import asyncify
@@ -41,7 +42,6 @@ from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.chunk import MAX_CHUNK_TOKENS, estimated_tokens
-from app.ingestion.extract import DocumentDetails
 from app.ingestion.models import SPREADSHEET, Document, ExtractedTable, Page, Sheet
 from app.ingestion.text import normalise
 from app.tables.schema import (
@@ -53,6 +53,11 @@ from app.tables.schema import (
     TEXT,
     TIMESTAMP,
 )
+
+if TYPE_CHECKING:
+    # Only named in a signature: `app.ingestion.extract` imports the PDF
+    # tables, which import this module.
+    from app.ingestion.extract import DocumentDetails
 
 # Past these a sheet is not made into a table: the workbook is a file from
 # outside, and a sheet claiming a million rows or thousands of columns
@@ -83,9 +88,11 @@ class TableColumn:
 
 
 @dataclass(frozen=True)
-class SheetTable:
+class TableRegion:
+    """A table found in a sheet or on a PDF page: its columns and rows."""
+
     columns: list[TableColumn]
-    # (source row, values in column order), in the sheet's order.
+    # (source row, values in column order), in the source's order.
     rows: list[tuple[int, list[Value]]]
 
 
@@ -94,7 +101,7 @@ class ReadSheet:
     name: str
     # Its place in the workbook, from 1.
     position: int
-    table: SheetTable | None
+    table: TableRegion | None
     # Why it has no table, when it has none.
     reason: str | None = None
 
@@ -233,7 +240,7 @@ def column_names(headers: list[str]) -> list[str]:
     return names
 
 
-def _table_region(rows: list[tuple[int, list[object]]]) -> SheetTable | str:
+def table_region(rows: list[tuple[int, list[object]]]) -> TableRegion | str:
     """The sheet's table, or why it has none."""
     header_at = next(
         (
@@ -282,7 +289,7 @@ def _table_region(rows: list[tuple[int, list[object]]]) -> SheetTable | str:
         )
         for number, cells in body
     ]
-    return SheetTable(columns=columns, rows=table_rows)
+    return TableRegion(columns=columns, rows=table_rows)
 
 
 def read_workbook(path: Path) -> ReadWorkbook:
@@ -321,7 +328,7 @@ def read_workbook(path: Path) -> ReadWorkbook:
             if too_large is not None:
                 sheets.append(ReadSheet(name, position, None, too_large))
                 continue
-            region = _table_region(rows)
+            region = table_region(rows)
             if isinstance(region, str):
                 sheets.append(ReadSheet(name, position, None, region))
             else:
@@ -334,16 +341,16 @@ def read_workbook(path: Path) -> ReadWorkbook:
 # --- the description --------------------------------------------------------
 
 
-def describe_table(sheet: str, table: SheetTable) -> str:
+def describe_table(place: str, table: TableRegion) -> str:
     """
-    What search finds a table by, and the text of its chunk: the sheet's
-    name, the headers, the row range and the distinct text values, as many
-    as fit in one chunk.
+    What search finds a table by, and the text of its chunk: where it is
+    (`place`, such as `sheet "Spending"` or `page 12`), the headers, the row
+    range and the distinct text values, as many as fit in one chunk.
     """
     first, last = table.rows[0][0], table.rows[-1][0]
     headers = [column.header or column.name for column in table.columns]
     text = (
-        f'Table on sheet "{sheet}", rows {first} to {last} ({len(table.rows)} rows). '
+        f"Table on {place}, rows {first} to {last} ({len(table.rows)} rows). "
         f"Columns: {'; '.join(headers)}."
     )
     # Collected only until they fill the chunk: a sheet may have 100,000
@@ -379,9 +386,17 @@ def _fit(text: str) -> str:
 
 
 def table_name(document_id: str, position: int) -> str:
-    """The table's name in the extracted schema: the document id and the sheet's place."""
+    """A sheet's table's name in the extracted schema: the document id and the sheet's place."""
+    return _named(document_id, f"_sheet_{position}")
+
+
+def page_table_name(document_id: str, page: int, position: int) -> str:
+    """A PDF table's name in the extracted schema: the document id, its page and its place there."""
+    return _named(document_id, f"_page_{page}_table_{position}")
+
+
+def _named(document_id: str, suffix: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "_", document_id.casefold()).strip("_")
-    suffix = f"_sheet_{position}"
     if len(base) + len(suffix) > _MAX_TABLE_NAME:
         # Two long ids can share their start; the hash keeps them apart.
         digest = hashlib.sha256(document_id.encode()).hexdigest()[:8]
@@ -402,8 +417,11 @@ def _sql_table(name: str, columns: list[TableColumn]) -> Table:
     )
 
 
-async def _drop_tables(session: AsyncSession, document_id: str) -> None:
-    """Drop the document's extracted tables; their catalogue rows go with its sheets."""
+async def drop_tables(session: AsyncSession, document_id: str) -> None:
+    """
+    Drop the document's extracted tables. Their catalogue rows go with the
+    document's sheets and pages, which the caller deletes.
+    """
     names = await session.exec(
         select(ExtractedTable.name).where(ExtractedTable.document_id == document_id)
     )
@@ -412,12 +430,12 @@ async def _drop_tables(session: AsyncSession, document_id: str) -> None:
         await connection.execute(DropTable(Table(name, MetaData(), schema=EXTRACTED_SCHEMA)))
 
 
-async def _store_table(
-    session: AsyncSession, document_id: str, sheet: Sheet, read: ReadSheet, table: SheetTable
-) -> None:
-    if sheet.id is None:  # pragma: no cover - a flushed sheet has an id
-        raise ValueError("The sheet must be stored before its table")
-    name = table_name(document_id, read.position)
+async def store_table(session: AsyncSession, catalogue: ExtractedTable, table: TableRegion) -> None:
+    """
+    Make the extracted table `catalogue` names, fill it, let `table_reader`
+    read it, and add the catalogue row to the session.
+    """
+    name = catalogue.name
     sql_table = _sql_table(name, table.columns)
     # A table of this name that the catalogue does not list (one left by a
     # run that failed half-way) is replaced too.
@@ -437,20 +455,24 @@ async def _store_table(
     ]
     for start in range(0, len(rows), _INSERT_BATCH):
         await connection.execute(insert(sql_table), rows[start : start + _INSERT_BATCH])
-    session.add(
-        ExtractedTable(
-            document_id=document_id,
-            sheet_id=sheet.id,
-            name=name,
-            columns=[
-                {"name": column.name, "header": column.header, "type": column.type}
-                for column in table.columns
-            ],
-            first_row=table.rows[0][0],
-            last_row=table.rows[-1][0],
-            row_count=len(table.rows),
-            description=describe_table(read.name, table),
-        )
+    session.add(catalogue)
+
+
+def catalogue_row(
+    document_id: str, name: str, table: TableRegion, description: str
+) -> ExtractedTable:
+    """The catalogue row of a table, without its sheet or page."""
+    return ExtractedTable(
+        document_id=document_id,
+        name=name,
+        columns=[
+            {"name": column.name, "header": column.header, "type": column.type}
+            for column in table.columns
+        ],
+        first_row=table.rows[0][0],
+        last_row=table.rows[-1][0],
+        row_count=len(table.rows),
+        description=description,
     )
 
 
@@ -511,7 +533,7 @@ async def extract_spreadsheet(
     document.checksum = checksum
     await session.flush()
 
-    await _drop_tables(session, details.id)
+    await drop_tables(session, details.id)
     # The database cascades these to the catalogue and the chunks.
     await session.exec(delete(Sheet).where(col(Sheet.document_id) == details.id))
     await session.exec(delete(Page).where(col(Page.document_id) == details.id))
@@ -525,7 +547,14 @@ async def extract_spreadsheet(
         if sheet_read.table is None:
             without_table[sheet_read.name] = sheet_read.reason or "no table"
             continue
-        await _store_table(session, details.id, sheet, sheet_read, sheet_read.table)
+        catalogue = catalogue_row(
+            details.id,
+            table_name(details.id, sheet_read.position),
+            sheet_read.table,
+            describe_table(f'sheet "{sheet_read.name}"', sheet_read.table),
+        )
+        catalogue.sheet_id = sheet.id
+        await store_table(session, catalogue, sheet_read.table)
         tables += 1
     await session.commit()
     return SpreadsheetReport(

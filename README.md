@@ -62,6 +62,12 @@ uv run python -m app.ingestion grade      # which would be in the corpus, and wh
 uv run python -m app.ingestion ingest     # read, chunk and embed them
 ```
 
+Tables in the PDFs are found by PyMuPDF's table finder and can be queried
+like a spreadsheet's. To check by hand how the corpus's tables come out,
+`uv run python -m app.ingestion review-tables` writes a page showing each
+beside its extraction to `data/review/pdf-tables.html` (see
+[docs/features/tables.md](docs/features/tables.md#the-review-of-pdf-tables)).
+
 `download` fails, saying which document, when a file is not the one the
 manifest lists. When an origin address stops working, point
 `FASTAPI_SOURCES_MIRROR` at a copy. On macOS, run `ingest` natively, not
