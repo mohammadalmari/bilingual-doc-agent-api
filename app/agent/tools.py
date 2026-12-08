@@ -27,6 +27,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.answering.events import Usage
 from app.answering.prompt import as_text, table_text
 from app.answering.service import SAMPLE_ROWS, passage_located
+from app.core.tracing import step
 from app.ingestion.embedder import Embedder
 from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import Reranker
@@ -226,6 +227,10 @@ class Tools:
 
     async def run(self, name: str, arguments: dict[str, Any]) -> str:
         """Run a tool the model called, and give back what the model is shown."""
+        with step(name, "tool"):
+            return await self._run(name, arguments)
+
+    async def _run(self, name: str, arguments: dict[str, Any]) -> str:
         try:
             if name == SEARCH_DOCUMENTS:
                 return await self.search_documents(SearchDocuments.model_validate(arguments))

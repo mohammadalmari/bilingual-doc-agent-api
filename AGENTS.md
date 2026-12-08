@@ -51,7 +51,10 @@ one of the checks above. See [docs/features/evals.md](docs/features/evals.md).
 `docker compose up --build` runs the database, the API and a TLS proxy, in
 production mode; see the README's "Running with compose". It is for running
 the app, not for the tests or development. A new setting the app needs in
-compose is passed on in `compose.yaml`'s `x-api-environment`.
+compose is passed on in `compose.yaml`'s `x-api-environment`. Tracing in
+a self-hosted Langfuse is the optional `tracing` profile, off unless
+`FASTAPI_TRACING=true`; `sh compose/langfuse-secrets.sh` makes its secrets
+once (README, "Tracing").
 
 Fix the cause of a failure rather than suppressing it. When a suppression is
 truly needed, name the rule: `# ty: ignore[rule-name]`, `# noqa: RULE`.

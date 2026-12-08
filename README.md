@@ -250,6 +250,60 @@ saying so. Create it once, then run the migrations again:
 docker compose exec db psql --username postgres --dbname bilingual_doc_agent -c "CREATE ROLE table_reader NOLOGIN; GRANT table_reader TO app WITH INHERIT FALSE, SET TRUE;"
 ```
 
+### Tracing
+
+With tracing on, every question is a trace in a self-hosted
+[Langfuse](https://langfuse.com). The trace holds the retrieval,
+re-ranking, model calls and tool steps, and the question's cost, latency
+and tokens. It is off by default. Off, Langfuse is never loaded, nothing is
+sent, and none of its services run. Langfuse and the services it needs
+(its own Postgres, ClickHouse, Redis and MinIO) start only under the
+`tracing` profile.
+
+**Its memory cost.** It needs about 3 GB of memory. Measured with
+`docker stats` on macOS (2026-12-08), after one question:
+- the Langfuse web service: 0.9–1.4 GB;
+- its worker: 0.9 GB;
+- ClickHouse: 0.5–0.7 GB;
+- the rest: 0.2 GB.
+
+That is beside a local model's own memory: `gemma4:e4b` is 6.6 GB on
+disk. Docker Desktop's VM had 7.75 GB here. On a 32 GB machine the two fit,
+but they compete. That is why tracing is optional.
+
+The first time, make the profile's secrets. This writes
+`compose/langfuse.env`, which is never committed, and prints Langfuse's
+sign-in and a project key pair:
+
+```bash
+sh compose/langfuse-secrets.sh
+```
+
+Put the key pair in `.env` as `LANGFUSE_PUBLIC_KEY` and
+`LANGFUSE_SECRET_KEY`. Langfuse creates its project with those keys on its
+first start. Then start it with tracing on:
+
+```bash
+FASTAPI_TRACING=true docker compose --profile tracing up --build
+```
+
+Langfuse is at http://localhost:3000, and its sign-in is the one the script
+printed. Only that address is published, and only on this machine; sign-up
+is off. To trace the app run natively instead, start only Langfuse and run
+the app with `FASTAPI_TRACING=true`. It finds Langfuse at
+`http://localhost:3000` unless `LANGFUSE_BASE_URL` says otherwise:
+
+```bash
+docker compose --profile tracing up -d langfuse-web langfuse-worker
+```
+
+With tracing on and Langfuse down, questions are still answered; their
+traces are lost. Each model call's cost comes from `evals/prices.toml`, the
+eval harness's table, so a local model's calls cost zero beside their
+tokens. A chat model with no entry there is traced without a cost, and the
+app says so when it starts. The eval harness does not use tracing (ADR 6).
+See [docs/concepts/tracing.md](docs/concepts/tracing.md).
+
 ### Running in production
 
 ```bash

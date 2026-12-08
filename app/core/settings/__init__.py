@@ -12,6 +12,7 @@ than swapping settings classes per environment.
   credential
 - ``search``: the full-text configurations
 - ``sources``: the downloaded documents' folder and the mirror
+- ``tracing``: whether questions are traced in Langfuse, and where
 
 Modules only ever import from ``environment``, never from each other.
 
@@ -39,9 +40,17 @@ from .search import SearchSettings
 from .security import SecuritySettings
 from .services import ServicesSettings
 from .sources import SourcesSettings
+from .tracing import TracingSettings
 
 
-class Settings(SecuritySettings, ServicesSettings, ModelsSettings, SearchSettings, SourcesSettings):
+class Settings(
+    SecuritySettings,
+    ServicesSettings,
+    ModelsSettings,
+    SearchSettings,
+    SourcesSettings,
+    TracingSettings,
+):
     """Every setting in one object."""
 
 

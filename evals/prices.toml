@@ -1,4 +1,5 @@
-# What each chat model costs, for the eval harness's cost per question.
+# What each chat model costs, for the eval harness's cost per question and
+# for each model call's cost in a trace (the tracing profile).
 #
 # US dollars per million tokens, at Anthropic's first-party API rates as
 # listed on 2026-12-07. Input tokens are priced at the input rate even when

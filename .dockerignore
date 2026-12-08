@@ -6,4 +6,6 @@
 !alembic.ini
 !app/
 !migrations/
+# The price table, for a traced question's cost.
+!evals/prices.toml
 **/__pycache__

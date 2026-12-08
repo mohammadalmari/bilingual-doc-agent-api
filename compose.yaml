@@ -12,6 +12,15 @@
 #
 #   OLLAMA_BASE_URL=http://ollama:11434 docker compose --profile gpu up --build
 #
+# Tracing is the `tracing` profile: self-hosted Langfuse and the services it
+# needs, none of which starts without the profile. Make its secrets once
+# with compose/langfuse-secrets.sh, then:
+#
+#   FASTAPI_TRACING=true docker compose --profile tracing up --build
+#
+# Langfuse is then at http://localhost:3000. It takes gigabytes of memory
+# beside a local model; see the README, "Tracing".
+#
 # Values come from the shell or from .env beside this file. POSTGRES_PASSWORD
 # is required. The app's own variables passed on are the ones below, and
 # FASTAPI_SOURCES_DIR names the documents' folder to mount; the rest of .env
@@ -38,6 +47,54 @@ x-api-environment: &api-environment
   FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC: ${FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC:-}
   FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH: ${FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH:-}
   FASTAPI_LOG_LEVEL: ${FASTAPI_LOG_LEVEL:-}
+  # Off unless set. On, it needs the `tracing` profile running and the
+  # project's keys: the ones Langfuse is started with below.
+  FASTAPI_TRACING: ${FASTAPI_TRACING:-}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+  LANGFUSE_BASE_URL: http://langfuse-web:3000
+
+# Langfuse's settings that are not secrets. The secrets are in
+# compose/langfuse.env, which compose/langfuse-secrets.sh writes and which
+# is never committed.
+x-langfuse-environment: &langfuse-environment
+  NEXTAUTH_URL: http://localhost:3000
+  # Nothing about this instance is reported to Langfuse the company.
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+
+# What Langfuse runs on, up and healthy before it starts.
+x-langfuse-depends-on: &langfuse-depends-on
+  langfuse-db:
+    condition: service_healthy
+  langfuse-clickhouse:
+    condition: service_healthy
+  langfuse-redis:
+    condition: service_healthy
+  langfuse-minio:
+    condition: service_healthy
+
+# The secrets of every tracing service, one file for the one stack.
+x-langfuse-secrets: &langfuse-secrets
+  - path: ./compose/langfuse.env
+    required: true
 
 services:
   db:
@@ -145,8 +202,120 @@ services:
               capabilities: [gpu]
     restart: unless-stopped
 
+  # --- tracing: self-hosted Langfuse ---------------------------------------
+  # Only with `--profile tracing`. The API depends on none of these: with
+  # tracing on and Langfuse down, questions are still answered and their
+  # traces are lost. Only the web interface is published, on localhost.
+
+  langfuse-web:
+    image: langfuse/langfuse:4.94.0
+    profiles: [tracing]
+    environment:
+      <<: *langfuse-environment
+      # Only the user made on first start signs in.
+      AUTH_DISABLE_SIGNUP: "true"
+      # The organisation, project and user made on first start, if absent.
+      # The project's keys are the ones the API sends with.
+      LANGFUSE_INIT_ORG_ID: bilingual-doc-agent
+      LANGFUSE_INIT_ORG_NAME: Bilingual Doc Agent
+      LANGFUSE_INIT_PROJECT_ID: bilingual-doc-agent
+      LANGFUSE_INIT_PROJECT_NAME: Bilingual Doc Agent
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    env_file: *langfuse-secrets
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: *langfuse-depends-on
+    restart: unless-stopped
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:4.94.0
+    profiles: [tracing]
+    environment: *langfuse-environment
+    env_file: *langfuse-secrets
+    depends_on: *langfuse-depends-on
+    restart: unless-stopped
+
+  langfuse-db:
+    image: postgres:17.12-alpine
+    profiles: [tracing]
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_DB: langfuse
+    env_file: *langfuse-secrets
+    volumes:
+      - langfuse-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "langfuse", "--dbname", "langfuse"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:26.3.62.3
+    profiles: [tracing]
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+    env_file: *langfuse-secrets
+    volumes:
+      - langfuse-clickhouse:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-redis:
+    image: redis:7.4.12-alpine
+    profiles: [tracing]
+    # Through the image's own entrypoint, which drops root, with the
+    # password from the container's environment rather than from this file.
+    entrypoint:
+      - sh
+      - -c
+      - exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_AUTH" --maxmemory-policy noeviction
+    env_file: *langfuse-secrets
+    volumes:
+      - langfuse-redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_AUTH\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  # Where Langfuse keeps raw events and media. Chainguard publishes MinIO's
+  # image as `latest` only, so it is pinned by digest.
+  langfuse-minio:
+    image: cgr.dev/chainguard/minio@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c
+    profiles: [tracing]
+    # The bucket is made before the server starts.
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+    env_file: *langfuse-secrets
+    volumes:
+      - langfuse-minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 1s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
 volumes:
   db:
   caddy-data:
   caddy-config:
   ollama:
+  langfuse-db:
+  langfuse-clickhouse:
+  langfuse-clickhouse-logs:
+  langfuse-redis:
+  langfuse-minio:
