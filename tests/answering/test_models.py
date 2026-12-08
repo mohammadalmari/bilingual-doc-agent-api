@@ -7,12 +7,15 @@ provider).
 """
 
 import socket
+from pathlib import Path
 from typing import Any, NoReturn
 
 import pytest
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from httpx import AsyncClient
+from huggingface_hub import constants as hf_constants
+from huggingface_hub.utils import _detect_agent as hf_detect_agent
 from langchain_anthropic import ChatAnthropic
 from starlette.requests import Request
 
@@ -45,12 +48,21 @@ def settings_overrides() -> dict[str, Any]:
 
 
 @pytest.fixture
-def no_network(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+def no_network(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[object]:
     """
     Refuses every connection made through Python's sockets, and gives the
     addresses that were tried. A patch, to see an attempt to go out and to
     stop it going anywhere. The database driver does not connect this way.
+
+    huggingface_hub fetches a list from the Hub to build its requests'
+    headers, then keeps it for the process and on disk for a day. Both are
+    emptied here, or an earlier test or a recent run on this machine would
+    hide a call that builds them.
     """
+    monkeypatch.setattr(
+        hf_constants, "AGENT_HARNESSES_PATH", str(tmp_path / "agent-harnesses.json")
+    )
+    monkeypatch.setattr(hf_detect_agent, "_registry", None)
     attempts: list[object] = []
 
     def refuse(_socket: socket.socket, address: object) -> NoReturn:

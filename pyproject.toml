@@ -37,8 +37,10 @@ dev = [
     "pytest-cov>=7.1.0",
     "pytest-randomly>=5.1.0",
     "pytest-xdist>=3.8.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.17.6",
     "ty>=0.0.110",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [tool.fastapi]

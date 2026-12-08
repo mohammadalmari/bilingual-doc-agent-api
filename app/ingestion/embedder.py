@@ -80,8 +80,7 @@ class SentenceTransformerEmbedder:
         with self._lock:
             if self._loaded is None:
                 # Imported here because importing torch is slow too.
-                from huggingface_hub import hf_hub_download
-                from huggingface_hub.errors import LocalEntryNotFoundError
+                from huggingface_hub import try_to_load_from_cache
                 from sentence_transformers import SentenceTransformer
 
                 if self._download:
@@ -99,14 +98,16 @@ class SentenceTransformerEmbedder:
                     # missing any file of the repository, and the embed
                     # stage fetches only what the model loads, not the
                     # ONNX and OpenVINO copies some repositories carry.
-                    try:
-                        modules = hf_hub_download(self.model, "modules.json", local_files_only=True)
-                        folder = str(Path(modules).parent)
-                    except LocalEntryNotFoundError as error:
+                    # Looked up in the cache, not with `hf_hub_download`:
+                    # even with `local_files_only` that builds a request's
+                    # headers, and building them fetches a list from the Hub.
+                    modules = try_to_load_from_cache(self.model, "modules.json")
+                    if not isinstance(modules, str):
                         raise FileNotFoundError(
                             f"The embedding model {self.model} is not on disk. Run "
                             "`python -m app.ingestion embed` once to download it."
-                        ) from error
+                        )
+                    folder = str(Path(modules).parent)
                     self._loaded = SentenceTransformer(folder, local_files_only=True)
             return self._loaded
 

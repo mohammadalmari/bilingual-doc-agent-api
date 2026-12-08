@@ -357,6 +357,12 @@ pages are stored with their grades, so what failed can be looked up, but
   a thread that asks the Hub for a converted copy whatever that flag
   says, and a question made five requests to huggingface.co. Given the
   snapshot's folder instead, it only reads files.
+  The folder is found with `try_to_load_from_cache`, which reads the
+  cache and nothing else. `hf_hub_download` with `local_files_only=True`,
+  used before it, still builds a request's headers, and huggingface_hub
+  (2.6) fetches a list from the Hub to build them, unless it fetched one
+  in the last day. A question then went to huggingface.co on a machine
+  without that recent copy, such as CI.
 - **The command sets `DISABLE_SAFETENSORS_CONVERSION`.** The same thread,
   in the command, downloaded a second copy of BGE-M3 (`model.safetensors`,
   2.2 GB, from a conversion pull request) that nothing here loads.
