@@ -152,12 +152,23 @@ CORS origins you list.
 
 ### Running with compose
 
-One command starts the database, the API and a TLS proxy in front of it,
-with the production settings:
+One command starts the database, the API, the web app and a TLS proxy in
+front of them, with the production settings. The web app is built from its
+own repo, checked out beside this one under the same parent folder:
+
+```text
+<any folder>/
+├── bilingual-doc-agent-api/   this repo: compose.yaml, run from here
+└── bilingual-doc-agent-web/   the web app, built by compose
+```
 
 ```bash
 docker compose up --build
 ```
+
+Then open the chat at `https://localhost:8443` and sign in with
+`DEMO_USERNAME` and `DEMO_PASSWORD`. The browser warns about the
+certificate until it trusts Caddy's root (below).
 
 **On macOS, start Ollama on the host first** (`ollama serve`, or the
 Ollama app), with the model pulled: Docker on macOS has no GPU, so the
@@ -171,9 +182,18 @@ OLLAMA_BASE_URL=http://ollama:11434 docker compose --profile gpu up --build
 docker compose exec ollama ollama pull gemma4:e4b
 ```
 
-Compose reads its values from the shell or from `.env`. It needs
-`POSTGRES_PASSWORD`, for every `docker compose` command, so put it in
-`.env` (letters and digits: it goes into a connection string). It passes
+Compose reads its values from the shell or from `.env`. Every `docker
+compose` command needs these five, so put them in `.env`:
+
+- `POSTGRES_PASSWORD`, letters and digits: it goes into a connection
+  string.
+- `DEMO_USERNAME` and `DEMO_PASSWORD`: the web app's demo login.
+- `SESSION_SECRET`, at least 32 characters (`openssl rand -base64 32`):
+  signs the web app's session cookie.
+- `API_SERVICE_TOKEN`: the credential the web app sends the API with every
+  request (`openssl rand -hex 32`). The API does not check it yet.
+
+The web repo's `.env.example` says more about the last four. It passes
 on the chat model's settings
 (`FASTAPI_CHAT_MODEL_PROVIDER`, `FASTAPI_CHAT_MODEL`,
 `FASTAPI_AGENT_MODE`, `ANTHROPIC_API_KEY`) and the retrieval models' (see the list in
@@ -187,23 +207,34 @@ which the API serves to open a citation.
 
 What is configured, and what is not loosened:
 
-- **HTTPS.** Caddy serves `https://localhost:8443` with a certificate from
-  its own local authority, and the API redirects plain HTTP as it does in
-  production. The API listens on 127.0.0.1 inside the network it shares
-  with Caddy, so the proxy is the only way in, and the only address whose
-  `X-Forwarded-Proto` it trusts. Give clients Caddy's root certificate:
+- **The browser reaches the web app only.** Caddy serves it at
+  `https://localhost:8443`, the one port published, on this machine only.
+  The web app checks the demo login and forwards to the API over the
+  compose network, at `https://api:8444`: also Caddy, on a port that is
+  not published. `api` is a name Caddy answers to on that network; the API
+  has no port of its own on the host.
+- **HTTPS, both hops.** Caddy's certificates come from its own local
+  authority, and the API redirects plain HTTP as it does in production.
+  The API listens on 127.0.0.1 inside the network it shares with Caddy, so
+  the proxy is the only way in, and the only address whose
+  `X-Forwarded-Proto` it trusts. The `caddy-root` service copies the
+  authority's root certificate, without its key, into a volume the web app
+  reads, and Node trusts it through `NODE_EXTRA_CA_CERTS`. To trust it in
+  a browser (add it to the system's or the browser's trusted roots), or to
+  ask the API from inside the network the way the web app does:
 
   ```bash
   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
-  curl -N --cacert caddy-root.crt https://localhost:8443/questions -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'
+  docker compose exec web node -e 'fetch("https://api:8444/health").then(r => r.text()).then(console.log)'
   ```
 
-  Production also sends HSTS for a year. A browser keys it on the host
-  name, not the port: after one visit it sends every `http://localhost`
-  address, on any port, to HTTPS. Clear it in Chrome at
-  `chrome://net-internals/#hsts` (delete `localhost`). `curl` and
-  `127.0.0.1` are unaffected.
-- **Allowed hosts** are `localhost` only. **CORS** allows no origin.
+  The API's HSTS header reaches the web app, not the browser. A browser
+  that called the API at `https://localhost:8443` before this layout may
+  still hold HSTS for `localhost`, which sends every `http://localhost`
+  address, on any port, to HTTPS; clear it in Chrome at
+  `chrome://net-internals/#hsts` (delete `localhost`).
+- **Allowed hosts** are `api` only, the name the web app asks for.
+  **CORS** allows no origin: the browser never calls the API.
 - **The documents are mounted read-only** from the sources folder; only
   ingestion, run natively, writes there.
 - **The models are mounted read-only** from the host's Hugging Face cache,

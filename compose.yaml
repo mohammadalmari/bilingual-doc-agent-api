@@ -1,10 +1,16 @@
-# The database and the API, behind a TLS proxy, with one command:
+# The database, the API and the web app, behind a TLS proxy, with one
+# command, run in this repo's folder with the web repo checked out beside it
+# as ../bilingual-doc-agent-web:
 #
 #   docker compose up --build
 #
-# The API runs with its production settings: FASTAPI_DEBUG is never set here,
-# only localhost is an allowed host, no CORS origin is allowed, and plain
-# HTTP is redirected to HTTPS, which Caddy serves at https://localhost:8443.
+# The browser talks to the web app only, which Caddy serves at
+# https://localhost:8443. The web app reaches the API over the compose
+# network at https://api:8444, through Caddy too; no port of the API is
+# published to the host. The API runs with its production settings:
+# FASTAPI_DEBUG is never set here, `api` is its only allowed host, no CORS
+# origin is allowed (the browser never calls it), and plain HTTP is
+# redirected to HTTPS.
 #
 # The local chat model runs on Ollama. On macOS Ollama runs on the host and
 # is reached at OLLAMA_BASE_URL (ADR 7); on Linux with an NVIDIA GPU the
@@ -22,7 +28,8 @@
 # beside a local model; see the README, "Tracing".
 #
 # Values come from the shell or from .env beside this file. POSTGRES_PASSWORD
-# is required. The app's own variables passed on are the ones below, and
+# is required, and so are the web app's DEMO_USERNAME, DEMO_PASSWORD,
+# SESSION_SECRET and API_SERVICE_TOKEN. The API's own variables passed on are the ones below, and
 # FASTAPI_SOURCES_DIR names the documents' folder to mount; the rest of .env
 # (FASTAPI_DEBUG, DATABASE_URL) is for running it natively and is not read
 # here. See the README, "Running with compose".
@@ -31,7 +38,8 @@ name: bilingual-doc-agent
 
 x-api-environment: &api-environment
   DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bilingual_doc_agent
-  FASTAPI_ALLOWED_HOSTS: localhost
+  # The name the web app asks for, on the compose network.
+  FASTAPI_ALLOWED_HOSTS: api
   # Switching between the hosted and the local model is these two. The
   # agent mode follows the provider unless it is set.
   FASTAPI_CHAT_MODEL_PROVIDER: ${FASTAPI_CHAT_MODEL_PROVIDER:-}
@@ -139,11 +147,18 @@ services:
     # The API runs in this container's network (see api), so these are its
     # too. Caddy owns the network rather than the API: when the API is
     # restarted, by a crash or by Docker, it joins this same network again,
-    # where the published port still leads. Owned by the API, a restart left
-    # Caddy in a network nothing could reach. Caddy loads no models; a
-    # restart of Caddy itself needs `docker compose up -d` again.
+    # where the proxy still leads. Owned by the API, a restart left Caddy in
+    # a network nothing could reach. Caddy loads no models; a restart of
+    # Caddy itself needs `docker compose up -d` again.
+    #
+    # Only the web app's port is published. The API's, 8444, is reached on
+    # the compose network only, by the name `api` given here.
     ports:
       - "127.0.0.1:8443:8443"
+    networks:
+      default:
+        aliases:
+          - api
     # Reaches Ollama on the host. Docker Desktop knows this name already;
     # on Linux this maps it to the host.
     extra_hosts:
@@ -174,7 +189,7 @@ services:
         - >-
           import urllib.request;
           urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8000/health",
-          headers={"Host": "localhost", "X-Forwarded-Proto": "https"}), timeout=5)
+          headers={"Host": "api", "X-Forwarded-Proto": "https"}), timeout=5)
       interval: 10s
       timeout: 10s
       start_period: 30s
@@ -184,6 +199,51 @@ services:
         condition: service_started
       migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Copies the local authority's root certificate, and only that, out of
+  # Caddy's data for the web app to trust. The authority's key stays in
+  # caddy-data, which only Caddy mounts writable. Caddy makes the authority
+  # on its first start, so this waits for it, then stops. Caddy writes the
+  # certificate readable by root alone; the web app runs as `node`.
+  caddy-root:
+    image: caddy:2.10.2-alpine
+    command:
+      - sh
+      - -c
+      - >-
+        for i in $$(seq 60); do
+        [ -f /caddy-data/caddy/pki/authorities/local/root.crt ] && break; sleep 1;
+        done;
+        install -m 0644 /caddy-data/caddy/pki/authorities/local/root.crt /caddy-root/root.crt
+    volumes:
+      - caddy-data:/caddy-data:ro
+      - caddy-root:/caddy-root
+    depends_on:
+      caddy:
+        condition: service_started
+
+  # The chat, built from the web repo checked out beside this one. It checks
+  # the demo login and forwards questions to the API over the compose
+  # network.
+  web:
+    build: ../bilingual-doc-agent-web
+    image: bilingual-doc-agent-web
+    environment:
+      API_URL: https://api:8444
+      # The local authority's root, so Node trusts api:8444's certificate.
+      NODE_EXTRA_CA_CERTS: /caddy-root/root.crt
+      DEMO_USERNAME: ${DEMO_USERNAME:?set DEMO_USERNAME}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      API_SERVICE_TOKEN: ${API_SERVICE_TOKEN:?set API_SERVICE_TOKEN}
+    volumes:
+      - caddy-root:/caddy-root:ro
+    depends_on:
+      caddy-root:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   # Linux with an NVIDIA GPU only. Pull the model into it once:
@@ -313,6 +373,7 @@ volumes:
   db:
   caddy-data:
   caddy-config:
+  caddy-root:
   ollama:
   langfuse-db:
   langfuse-clickhouse:

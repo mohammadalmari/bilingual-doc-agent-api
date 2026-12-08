@@ -1,6 +1,13 @@
-# Terminates TLS for the API in compose.yaml, with a certificate from Caddy's
-# own local authority. The API runs in production mode and redirects plain
-# HTTP; it trusts X-Forwarded-Proto from this proxy only.
+# Terminates TLS in compose.yaml, with certificates from Caddy's own local
+# authority, for two sites:
+#
+# - localhost:8443, the only port published to the host: the web app, which
+#   is all the browser talks to.
+# - api:8444, on the compose network only: the API, for the web app. The API
+#   runs in production mode, redirects plain HTTP and trusts
+#   X-Forwarded-Proto from this proxy only, so this hop is HTTPS as well.
+#   The web app trusts the local authority's root certificate, which the
+#   caddy-root service copies out for it.
 {
 	# No admin API. It would listen on localhost:2019 with no login, in the
 	# network the API shares: a hole in the API could rewrite the proxy or
@@ -13,7 +20,14 @@
 
 localhost:8443 {
 	tls internal
-	# The API listens on 127.0.0.1 in the network this container shares.
 	# Server-sent events are passed on as they come.
+	reverse_proxy web:3000
+}
+
+# A port of its own, never published: on the published port, a client on the
+# host could reach the API by asking for this name.
+api:8444 {
+	tls internal
+	# The API listens on 127.0.0.1 in the network this container shares.
 	reverse_proxy 127.0.0.1:8000
 }
