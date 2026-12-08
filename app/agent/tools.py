@@ -1,6 +1,7 @@
 """
-The agent's two tools, `search_documents` and `query_table`, and what they
-have found for one question.
+The agent's tools, `search_documents`, `query_table` and `draft_report`,
+and what they have found for one question. `draft_report` is only declared
+here; the report is drafted by ``app.agent.report``.
 
 Both wrap what exists: `search_documents` is the retrieval function, the
 only path to chunks; `query_table` is ticket 15's `query_table`, with its
@@ -54,6 +55,7 @@ MAX_PASSAGES = 16
 
 SEARCH_DOCUMENTS = "search_documents"
 QUERY_TABLE = "query_table"
+DRAFT_REPORT = "draft_report"
 
 
 class SearchDocuments(BaseModel):
@@ -86,6 +88,16 @@ class QueryTable(BaseModel):
     )
 
 
+class DraftReport(BaseModel):
+    """Draft a report of several sections on a topic, from searches of the documents."""
+
+    topic: str = Field(
+        min_length=1,
+        max_length=MAX_SEARCH_CHARACTERS,
+        description="What the report is about, as the person named it, in Arabic or English.",
+    )
+
+
 def _tool(name: str, schema: type[BaseModel]) -> dict[str, Any]:
     """A tool as chat models are given one: its name, what it does, its arguments."""
     return {
@@ -98,7 +110,13 @@ def _tool(name: str, schema: type[BaseModel]) -> dict[str, Any]:
     }
 
 
-TOOLS = [_tool(SEARCH_DOCUMENTS, SearchDocuments), _tool(QUERY_TABLE, QueryTable)]
+TOOLS = [
+    _tool(SEARCH_DOCUMENTS, SearchDocuments),
+    _tool(QUERY_TABLE, QueryTable),
+    # Not run by `Tools.run`: the graph drafts the report as its last step
+    # (``app.agent.report``).
+    _tool(DRAFT_REPORT, DraftReport),
+]
 
 
 @dataclass(frozen=True)
@@ -126,6 +144,12 @@ class Found:
     _replaced: set[str] = field(default_factory=set)
     # How many tool calls have been run, of MAX_TOOL_CALLS.
     _calls: int = 0
+    # How many passages may be kept: MAX_PASSAGES when None.
+    limit: int | None = None
+
+    def _full(self) -> bool:
+        limit = MAX_PASSAGES if self.limit is None else self.limit
+        return len(self.passages) >= limit
 
     def take_call(self) -> bool:
         """Whether one more tool call may run, counting it if it may."""
@@ -137,11 +161,12 @@ class Found:
     def add(self, passage: Passage) -> str | None:
         """
         The passage's handle: its own if it was found before, else the next
-        one. None once MAX_PASSAGES are kept: the passage is not.
+        one. None once the limit is kept (MAX_PASSAGES unless set): the
+        passage is not.
         """
         if (handle := self._by_chunk.get(passage.chunk_id)) is not None:
             return handle
-        if len(self.passages) >= MAX_PASSAGES:
+        if self._full():
             return None
         handle = f"P{len(self.passages) + 1}"
         self.passages[handle] = passage
@@ -154,10 +179,10 @@ class Found:
         A query's result, as a passage. The first takes the place of its
         table's passage, under the same handle, as the fixed router's does;
         a later one of the same table is added under a handle of its own,
-        unless MAX_PASSAGES are kept (None).
+        unless the limit is kept (None).
         """
         if table.entry.name in self._replaced:
-            if len(self.passages) >= MAX_PASSAGES:
+            if self._full():
                 return None
             handle = f"P{len(self.passages) + 1}"
         else:

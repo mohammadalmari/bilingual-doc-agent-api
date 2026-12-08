@@ -8,7 +8,7 @@ what it holds is covered by the [concepts](../concepts/index.md).
 | ---- | -------------- |
 | [Ingestion](ingestion.md) | The sources manifest and its download, the grader report, the corpus tables, the three stages (extract, chunk, embed) and the command that runs them, the embedding model |
 | [Retrieval](retrieval.md) | The retrieval function: vector and full-text search, their fusion, the re-ranker, the filters |
-| [Agent](agent.md) | The LangGraph agent: the tools `search_documents` and `query_table`, free tool choice and the fixed router, `FASTAPI_AGENT_MODE` |
+| [Agent](agent.md) | The LangGraph agent: the tools `search_documents`, `query_table` and `draft_report`, free tool choice and the fixed router, `FASTAPI_AGENT_MODE` |
 | [Answering](answering.md) | `POST /questions`, the stream contract, the chat model interface, turning passage handles into citations |
 | [Conversations](conversations.md) | Each answered question kept as a turn of its conversation under a thread id; `GET /conversations` and one conversation with its turns |
 | [Documents](documents.md) | `GET /documents/{id}` and its file: a corpus document's details (titles, page labels) and original file, with byte ranges, for opening a citation |

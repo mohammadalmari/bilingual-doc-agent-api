@@ -17,7 +17,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.agent.rewrite import PastTurn
-from app.answering.events import Citation, FinalEvent, Sentence
+from app.answering.events import Citation, FinalEvent, Report, Sentence
 from app.conversations.models import Conversation, Turn
 
 # The turns a follow-up is read against: the latest ones. A follow-up leans
@@ -88,6 +88,7 @@ async def record_turn(
             refusal=final.refusal,
             sentences=[sentence.model_dump(mode="json") for sentence in final.sentences],
             citations=[citation.model_dump(mode="json") for citation in final.citations],
+            report=None if final.report is None else final.report.model_dump(mode="json"),
         )
     )
     await session.commit()
@@ -146,6 +147,7 @@ class RecordedTurn:
     refusal: bool
     sentences: list[Sentence]
     citations: list[Citation]
+    report: Report | None
     asked_at: datetime
 
 
@@ -177,6 +179,7 @@ async def find_conversation(session: AsyncSession, thread_id: uuid.UUID) -> Reco
                 refusal=turn.refusal,
                 sentences=_SENTENCES.validate_python(turn.sentences),
                 citations=_CITATIONS.validate_python(turn.citations),
+                report=None if turn.report is None else Report.model_validate(turn.report),
                 asked_at=_set(turn.created_at),
             )
             for turn in turns.all()

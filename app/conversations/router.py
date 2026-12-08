@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.answering.events import Citation, Sentence
+from app.answering.events import Citation, Report, Sentence
 from app.conversations.service import (
     ConversationNotFoundError,
     find_conversation,
@@ -46,6 +46,9 @@ class TurnDetails(BaseModel):
     refusal: bool
     sentences: list[Sentence]
     citations: list[Citation]
+    # A drafted report's sections, as the `final` event gave them; null for
+    # an answer or a refusal.
+    report: Report | None
     asked_at: datetime
 
 
@@ -86,8 +89,8 @@ async def get_conversation(thread_id: uuid.UUID, session: SessionDep) -> Convers
     """
     A conversation by its thread id, with each of its turns in order: the
     question as asked, the answer, its sentences and citations as the
-    `final` event gave them (citations in the stream contract's shape), and
-    whether it was a refusal.
+    `final` event gave them (citations in the stream contract's shape),
+    whether it was a refusal, and for a drafted report its sections.
 
     404 when no conversation has this thread id.
     """
@@ -107,6 +110,7 @@ async def get_conversation(thread_id: uuid.UUID, session: SessionDep) -> Convers
                 refusal=turn.refusal,
                 sentences=turn.sentences,
                 citations=turn.citations,
+                report=turn.report,
                 asked_at=turn.asked_at,
             )
             for turn in conversation.turns

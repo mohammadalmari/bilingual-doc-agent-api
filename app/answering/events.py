@@ -64,6 +64,20 @@ class Sentence(BaseModel):
     handles: list[str]
 
 
+class ReportSection(BaseModel):
+    """One section of a report: its heading and its paragraphs, each cited."""
+
+    heading: str
+    # Each paragraph with the handles of the passages it rests on: at least one.
+    paragraphs: list[Sentence]
+
+
+class Report(BaseModel):
+    """A drafted report: the sections the documents support, in order."""
+
+    sections: list[ReportSection]
+
+
 class Usage(BaseModel):
     """Tokens the chat model counted for this answer."""
 
@@ -117,6 +131,10 @@ class FinalEvent(BaseModel):
     # it makes that one a follow-up. None only where nothing is kept (the
     # eval harness); the question endpoint always sets it.
     thread_id: uuid.UUID | None = None
+    # Set only for a drafted report: `answer` is then its Markdown, and
+    # `sentences` its paragraphs in order, one entry each. None for an
+    # answer and for a refusal.
+    report: Report | None = None
 
 
 class ErrorEvent(BaseModel):

@@ -2,7 +2,9 @@
 
 `app/agent/`: the LangGraph agent that decides which tools a question
 needs, `search_documents`, `query_table` or both, shows each tool step as
-it runs, and hands what they found to the answering step.
+it runs, and hands what they found to the answering step. Asked for a
+report on a topic, it drafts one instead (`draft_report`): several
+sections, every paragraph cited.
 
 ## What it owns
 
@@ -10,9 +12,10 @@ it runs, and hands what they found to the answering step.
   harness asks. Its events are the stream contract's
   ([answering](answering.md#the-stream-contract)); it adds no event and no
   step name.
-- The two tools, as the model is given them: `search_documents` wraps the
+- The tools, as the model is given them: `search_documents` wraps the
   retrieval function ([retrieval](retrieval.md)), `query_table` wraps the
-  one of [tables](tables.md). Neither is rewritten.
+  one of [tables](tables.md); neither is rewritten. `draft_report` drafts
+  a report ([below](#a-report)), with free tool choice only.
 - The two graphs, one per mode, and the setting that picks one,
   `FASTAPI_AGENT_MODE` (see `.env.example`). Unset, it follows the chat
   model's provider: `tools` for the hosted model, `router` for a local
@@ -24,9 +27,10 @@ it runs, and hands what they found to the answering step.
 | Module | Holds |
 | ------ | ----- |
 | `graph.py` | `answer_question`; the graph of each mode and its steps; the round limit |
-| `tools.py` | The tools' schemas (`SearchDocuments`, `QueryTable`), running them, and `Found`: the passages found for one question under their passage handles |
+| `tools.py` | The tools' schemas (`SearchDocuments`, `QueryTable`, `DraftReport`), running the first two, and `Found`: the passages found for one question under their passage handles |
+| `report.py` | `draft_report`: a report's plan, its searches, writing and checking each section; the report's limits |
 | `rewrite.py` | A follow-up rewritten into a standalone question, and the language it is answered in |
-| `prompt.py` | The agent's instructions, the router's question and schema, and the rewrite's |
+| `prompt.py` | The agent's instructions, the router's question and schema, the rewrite's, and a report's plan and sections |
 
 ## The two modes
 
@@ -59,7 +63,64 @@ answer. The steps are `searching`, `querying` when a table is queried, and
 
 Both end in the same answering step, `answer_from_passages`: handles,
 handle validation, the retry and both refusal layers are those of
-[answering](answering.md#refusal), whatever the mode.
+[answering](answering.md#refusal), whatever the mode. The one exception is
+a report, which free tool choice drafts in its place.
+
+## A report
+
+With free tool choice the model is also given `draft_report`, which takes
+a topic. It calls it, and nothing else, when the person asks for a report,
+an overview or a write-up on a topic rather than asking a question:
+"Write a report on climate change and refugees" or "اكتب تقريراً عن تغير
+المناخ واللاجئين". The report is then the answer, drafted as the graph's
+last step (`app/agent/report.py`):
+
+1. **The plan.** The model is shown the topic and asked for the sections,
+   in order: a heading for each, in the language of the request, and one
+   search to write it from (`PLAN_SCHEMA`). At most five sections
+   (`MAX_SECTIONS`) are kept, each heading once; a plan with no usable
+   section is one section on the topic, searched as the topic.
+2. **The searches.** Each section's search is run, a `searching` status
+   apiece. A section keeps up to three passages (`PASSAGES_PER_SECTION`)
+   that reach the re-ranker threshold for its search, and none that an
+   earlier section kept. The report has its own passage handles: passages
+   the model's own searches kept before it asked for the report are
+   neither cited nor counted against the report's room (15 passages).
+3. **The writing.** One `answering` status, then each section with
+   passages is written from its own passages only (`SECTION_SCHEMA`), as
+   paragraphs, each naming the handles it rests on. A paragraph is
+   streamed once it is whole and its handles checked: its `token` (the
+   section's `## heading` before its first paragraph) then a `citation`
+   per handle.
+4. **The `final`.** `answer` is the report's Markdown, `sentences` its
+   paragraphs in order, one entry each, and `report` its sections, each a
+   heading and its paragraphs ([answering](answering.md#the-stream-contract)).
+   The turn keeps all three ([conversations](conversations.md)).
+
+What a report leaves out:
+
+- **A paragraph without a handle shown for its section** is not streamed
+  and not in the report. This departs from ADR 2, where a sentence left
+  without a citation triggers one retry and then a refusal: the ticket
+  asks for unsupported parts of a report to be left out, not padded, so
+  the paragraph is dropped and the rest of its section stands.
+- **A section with no paragraph left is left out**, heading and all. A
+  section whose search found nothing close enough, or only passages an
+  earlier section kept, is not written at all: the model is not asked.
+- **A report with no section left is a refusal**, in the language of the
+  request. When no search found anything close enough, the writing model
+  is not called, as with refusal layer one.
+
+Run by hand with `claude-opus-5-5` and free tool choice, the manifest's
+documents ingested (2026-12-08): "Write a report on climate change and
+refugees, drawing on the documents." planned five sections, searched five
+times, and gave five sections of thirteen paragraphs citing twelve
+passages, no passage in two sections (13,995 input tokens, 4,003 output).
+A first run, before sections stopped sharing passages, had two sections
+saying the same thing. The Arabic request gave four Arabic sections of ten
+paragraphs citing twelve passages, its fifth planned section left out. "Write a report on the colonisation of Mars in
+the 19th century." was refused. With the router the same English request
+got an ordinary cited answer, with no `report`.
 
 ## A follow-up
 
@@ -120,7 +181,20 @@ judges. The call's tokens count in `final.usage`.
   is: a tool call cut off is not one to run.
 - **Every step in the stream is one the contract has.** A search is
   `searching` and a query `querying`, however many the model makes; the
-  web app shows its generic text for `querying`.
+  web app shows its generic text for `querying`. A report's plan has no
+  step; each of its searches is `searching`, its writing `answering`.
+- **A report's text is the model's, so it is flattened.** Each heading
+  and paragraph becomes one line, with no `#` at its start, and a mark at
+  a paragraph's start that would open a block (a code fence, an HTML
+  block, a list item, a quote, a rule, a table row, `1.`) is escaped with a backslash in
+  `answer` (`markdown_line`). So the model cannot add headings or other
+  structure to the Markdown, nor leave a fence open over the rest of the
+  report; the headings the report has are the ones the server writes.
+  `sentences` and `report` keep the paragraph as written, unescaped. A
+  heading is cut at 120 characters.
+- **A report's section sees only its own passages**, and may cite only
+  their handles: a handle shown to another section is as invalid as one
+  never shown.
 
 ## Key decisions
 
@@ -147,6 +221,22 @@ judges. The call's tokens count in `final.usage`.
 - **A language filter keeps mixed chunks.** A chunk tagged mixed has a
   fifth or more of its words in each script; leaving it out of an Arabic
   search would drop Arabic tables with English headers.
+- **A report only with free tool choice** (the maintainer's decision).
+  Giving the router a report route would ask the model for a route after
+  every search, one more call for most questions with a local model, to
+  serve a rare request. With the router a report request is answered as
+  a question.
+- **A report is a `final` with one more field, not a new event.**
+  `answer` and `sentences` keep their meaning, so the eval harness, kept
+  turns and today's web app read a report as an answer of paragraphs;
+  `report` gives the sections for rendering and download (web ticket 32).
+- **A report's paragraphs are streamed only once checked.** An answer
+  streams sentences as they are written and `final` may take one back; a
+  report's paragraphs wait until their handles are read, so nothing
+  streamed is taken back and the tokens, joined, are `final.answer`.
+- **Sections do not share passages.** In the first run by hand two
+  sections were written from the same two passages and said the same
+  thing; a passage now goes to the first section that finds it.
 - **The existing answering tests run in the router mode.** They were
   written for the fixed path and count calls of the answer model; the
   maintainer chose to keep them unchanged in that mode, and the scripted
@@ -167,6 +257,20 @@ judges. The call's tokens count in `final.usage`.
 - **Free tool choice re-ranks once more per question**: the passages kept,
   against the question, for refusal layer one. Up to 16 pairs on the
   re-ranker, on the CPU.
+- **A report costs a plan and a call per section written**, on top of the
+  tool choice: up to seven model calls and five searches. Its searches do
+  not count towards `MAX_TOOL_CALLS`; `MAX_SECTIONS` bounds them. Its
+  passages are its own, up to 15, apart from the model's `MAX_PASSAGES`:
+  in review, a report asked for after two searches of the model's had
+  found no room left and was refused.
+- **A report's sections are judged by their own searches.** Refusal layer
+  one for a report asks whether any section's search found a passage at
+  the threshold, not whether the passages are close to the person's
+  words: a report's sections are meant to reach beyond them. Whether a
+  paragraph is backed by what it cites is the support check's, in evals,
+  as for answers; the eval dataset has no report items yet.
+- **With the router there is no report.** A local model's report request
+  gets an ordinary answer.
 - **Limits per question, whatever the model asks for**: four rounds of
   tool choice (`MAX_TOOL_ROUNDS`), six tool calls (`MAX_TOOL_CALLS`; a call
   past them is answered as not run) and 16 passages (`MAX_PASSAGES`; a
@@ -235,11 +339,27 @@ scripts:
   question it was rewritten into.
 - `test_follow_up_language.py`: unit tests of the language a follow-up is
   answered in.
+- `test_draft_report.py`: a report leaving out a section its search found
+  nothing for; its Markdown, paragraphs, citations and streamed tokens; a
+  `searching` step per section; an Arabic report; a paragraph citing a
+  handle not shown to its section, and an empty one, left out; a section
+  whose passages an earlier one took; headings and paragraphs that try to
+  add Markdown structure, and one kept as written but escaped in the
+  Markdown; a report asked for after the model's own searches filled the
+  passage limit; a section reply that is not one; at most three
+  passages per section, each section shown only its own; refusals when no
+  search finds anything (English and Arabic) and when no section is
+  written; a plan that is not one; an empty topic; a cut-off plan or
+  section; a report kept with its turn.
+- `test_report_plan.py`: unit tests of the sections kept from a plan, of
+  the one-line text of headings and paragraphs, and of the block marks
+  escaped in the Markdown, in both scripts' digits.
 - `test_found.py`: handles, the passage limit and the call limit of
   `Found`.
 - `test_fixed_router.py`: a question the router sends to the documents,
   or answers with no route, is answered with no query; no table found
-  means no route asked; a table question queries one table once.
+  means no route asked; a table question queries one table once; a report
+  request is answered as a question.
 
 The answering tests (`tests/answering/`) run in the router mode, the
 tests' default in `tests/conftest.py`, and cover the table route.

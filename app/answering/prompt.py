@@ -98,7 +98,7 @@ def as_text(untrusted: str) -> str:
 
 
 # The language the answer is asked for, by the language of the question.
-_LANGUAGE_NAMES: dict[Language, str] = {"ar": "Arabic", "en": "English"}
+LANGUAGE_NAMES: dict[Language, str] = {"ar": "Arabic", "en": "English"}
 
 
 def build_messages(
@@ -114,7 +114,7 @@ def build_messages(
     the language a refusal of the same question would be in. For a follow-up
     it is the follow-up's, which the standalone question may not be in.
     """
-    named = _LANGUAGE_NAMES[language]
+    named = LANGUAGE_NAMES[language]
     shown = "\n".join(
         f'<passage handle="{handle}">\n{as_text(passage.text)}\n</passage>'
         for handle, passage in passages.items()
