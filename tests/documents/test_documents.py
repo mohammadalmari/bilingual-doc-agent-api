@@ -29,6 +29,8 @@ from tests.helpers import (
     ENGLISH_REPORT,
     ENGLISH_REPORT_PDF,
     ENGLISH_REPORT_TITLE,
+    SERVICE_TOKEN,
+    bearer,
 )
 
 pytestmark = pytest.mark.anyio
@@ -98,6 +100,36 @@ async def test_a_document_file_is_returned_whole_as_a_pdf(
     assert response.content == ENGLISH_REPORT_PDF.read_bytes()
     # Shown in the browser, not saved.
     assert response.headers["content-disposition"].startswith("inline")
+
+
+# Each the way a request that did not come through the web app may look.
+NOT_THE_WEB_APP = [
+    pytest.param({}, id="no-credential"),
+    pytest.param(bearer("a-guessed-token"), id="wrong-token"),
+    # The right token under another scheme is still not the web app's header.
+    pytest.param({"Authorization": f"Basic {SERVICE_TOKEN}"}, id="other-scheme"),
+    pytest.param({"Authorization": "Bearer"}, id="empty-bearer"),
+    # The right token with more after it must not pass on a prefix.
+    pytest.param(bearer(f"{SERVICE_TOKEN}x"), id="token-plus-one"),
+    # Non-ASCII must be refused, not crash the comparison.
+    pytest.param({b"Authorization": "Bearer رمز".encode()}, id="arabic-token"),
+]
+
+
+@pytest.mark.parametrize("headers", NOT_THE_WEB_APP)
+async def test_a_document_file_is_refused_to_a_request_that_did_not_come_through_the_web_app(
+    stranger: AsyncClient,
+    sources_dir: Path,
+    english_report: str,
+    headers: dict[str, str] | dict[bytes, bytes],
+) -> None:
+    download(sources_dir, ENGLISH_REPORT_PDF, english_report)
+
+    response = await stranger.get(file_of(english_report), headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert ENGLISH_REPORT_PDF.read_bytes()[:1024] not in response.content
 
 
 async def test_a_byte_range_of_a_document_file_is_returned_on_its_own(

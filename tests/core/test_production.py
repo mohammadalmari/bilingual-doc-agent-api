@@ -66,7 +66,11 @@ async def test_responses_tell_the_browser_to_stay_on_https(client: AsyncClient) 
 
 # Production settings that load. Each refused case below changes one thing,
 # so that it is refused for that thing and not for another.
-ACCEPTED: dict[str, Any] = {"allowed_hosts": [HOST], "ANTHROPIC_API_KEY": "not-a-key"}
+ACCEPTED: dict[str, Any] = {
+    "allowed_hosts": [HOST],
+    "ANTHROPIC_API_KEY": "not-a-key",
+    "API_SERVICE_TOKEN": "not-a-token",
+}
 
 
 def test_production_settings_with_hosts_and_a_key_load() -> None:
@@ -83,6 +87,9 @@ def test_production_settings_with_hosts_and_a_key_load() -> None:
         {"cors_allowed_origins": ["*"]},  # any origin
         {"cors_allowed_origins": ["docs.example.com"]},  # no scheme
         {"ANTHROPIC_API_KEY": None},  # the hosted chat model with no key to call it
+        {"API_SERVICE_TOKEN": None},  # no way to tell the web app from anyone else
+        {"API_SERVICE_TOKEN": "dev-only-service-token"},  # a token anyone can read
+        {"API_SERVICE_TOKEN": " "},  # blank: `Bearer ` alone would pass
     ],
 )
 def test_production_settings_that_would_open_the_app_up_or_cannot_answer_are_refused(

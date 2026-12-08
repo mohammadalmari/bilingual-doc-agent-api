@@ -153,3 +153,14 @@ def test_the_api_runs_in_production_mode_with_no_cors_origin(services: dict[str,
     # The browser never calls the API, so no origin is allowed.
     assert "FASTAPI_CORS_ALLOWED_ORIGINS" not in api
     assert "FASTAPI_DEBUG" not in api
+
+
+def test_the_api_checks_the_service_credential_the_web_app_is_given(
+    services: dict[str, Service],
+) -> None:
+    api = environment(services["api"])
+    web = environment(services["web"])
+
+    # Both from the one variable, which compose refuses to start without.
+    assert api["API_SERVICE_TOKEN"] == web["API_SERVICE_TOKEN"]
+    assert api["API_SERVICE_TOKEN"].startswith("${API_SERVICE_TOKEN:?")

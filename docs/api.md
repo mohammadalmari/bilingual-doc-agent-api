@@ -12,8 +12,13 @@ Both are served in debug mode only.
 
 ## Conventions
 
-- **No login yet.** Every route can be called by anyone who can reach the
-  app.
+- **Only the web app is answered.** Every route but `/health` needs the
+  service credential, `Authorization: Bearer <API_SERVICE_TOKEN>`, which
+  the web app sends with every request it forwards after its demo login.
+  Without it, or with a wrong one, the answer is 401 with
+  `WWW-Authenticate: Bearer`, before the route checks its parameters. In debug mode the
+  token is `dev-only-service-token`, the web app's development default. See
+  [the service credential](concepts/service-credential.md).
 - **A body that breaks a field's rule is a 422** in FastAPI's own shape,
   before any work is done.
 - **A streaming route answers 200 and then streams.** Once the stream has
@@ -24,9 +29,9 @@ Both are served in debug mode only.
 | Route | Needs | What it is for |
 | ----- | ----- | -------------- |
 | `GET /health` | Nothing | Readiness, for load balancers. 200 only when the app can also query the database, 503 otherwise |
-| `GET /documents/{id}` | Nothing | A corpus document's titles in both languages, and each physical page with its page label. 404 for an id that is not a corpus document. See [documents](features/documents.md) |
-| `GET /documents/{id}/file` | Nothing | The document's original file, PDF or spreadsheet, with byte ranges (206) so a viewer can load a large PDF in parts. 404 as above, and when the file is not on this server |
-| `GET /documents/{id}/sheets/{sheet}/rows` | Nothing | The rows of a spreadsheet sheet's table between `first_row` and `last_row`, the rows a sheet citation names, with the columns' headers; at most 500. 404 for a sheet with no table, 422 for a range that is not one. See [documents](features/documents.md#the-rows-of-a-sheet) |
-| `POST /questions` | Nothing | Ask a question in Arabic or English. Streams the answer as server-sent events with a citation for every sentence, or a refusal when the documents do not contain the answer. Asked for a report on a topic, the answer is a Markdown report with a citation for every paragraph, in `final.report` too ([agent](features/agent.md#a-report)). Asked for a summary of one document, the answer is its summary with a citation for every sentence, with `summarizing` status events counting its pages, and kept for the next request ([agent](features/agent.md#a-summary)). The events and their order are on the [answering](features/answering.md#the-stream-contract) page. The answer is kept in a conversation whose `thread_id` the `final` event carries; sent back with the next question, it makes that one a follow-up. 404 for a `thread_id` no conversation has. See [conversations](features/conversations.md) |
-| `GET /conversations` | Nothing | The conversations, latest first: each one's thread id, first question as its title, number of turns and times. `limit` from 1 to 100, 50 by default |
-| `GET /conversations/{thread_id}` | Nothing | One conversation with its turns in order: each question as asked, its answer, sentences and citations as `final` gave them, whether it was a refusal, and a drafted report's sections. 404 for an unknown thread id |
+| `GET /documents/{id}` | The service credential | A corpus document's titles in both languages, and each physical page with its page label. 404 for an id that is not a corpus document. See [documents](features/documents.md) |
+| `GET /documents/{id}/file` | The service credential | The document's original file, PDF or spreadsheet, with byte ranges (206) so a viewer can load a large PDF in parts. 404 as above, and when the file is not on this server |
+| `GET /documents/{id}/sheets/{sheet}/rows` | The service credential | The rows of a spreadsheet sheet's table between `first_row` and `last_row`, the rows a sheet citation names, with the columns' headers; at most 500. 404 for a sheet with no table, 422 for a range that is not one. See [documents](features/documents.md#the-rows-of-a-sheet) |
+| `POST /questions` | The service credential | Ask a question in Arabic or English. Streams the answer as server-sent events with a citation for every sentence, or a refusal when the documents do not contain the answer. Asked for a report on a topic, the answer is a Markdown report with a citation for every paragraph, in `final.report` too ([agent](features/agent.md#a-report)). Asked for a summary of one document, the answer is its summary with a citation for every sentence, with `summarizing` status events counting its pages, and kept for the next request ([agent](features/agent.md#a-summary)). The events and their order are on the [answering](features/answering.md#the-stream-contract) page. The answer is kept in a conversation whose `thread_id` the `final` event carries; sent back with the next question, it makes that one a follow-up. 404 for a `thread_id` no conversation has. See [conversations](features/conversations.md) |
+| `GET /conversations` | The service credential | The conversations, latest first: each one's thread id, first question as its title, number of turns and times. `limit` from 1 to 100, 50 by default |
+| `GET /conversations/{thread_id}` | The service credential | One conversation with its turns in order: each question as asked, its answer, sentences and citations as `final` gave them, whether it was a refusal, and a drafted report's sections. 404 for an unknown thread id |

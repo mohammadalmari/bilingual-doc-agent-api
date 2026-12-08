@@ -9,9 +9,18 @@ This module only holds the *values*. They are enforced by
 ``app.core.security`` (middleware).
 """
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 
 from .environment import CommaSeparated, EnvironmentSettings, is_debug
+
+# ---------------------------------------------------------------------------
+# The service credential
+# ---------------------------------------------------------------------------
+
+# The web app's development default too, so the two run together with no
+# setup. Known to anyone who reads either repo, so never accepted outside
+# DEBUG.
+DEV_SERVICE_TOKEN = "dev-only-service-token"  # noqa: S105  public on purpose, see above
 
 # ---------------------------------------------------------------------------
 # Request size limits
@@ -85,6 +94,32 @@ class SecuritySettings(EnvironmentSettings):
             if not origin.startswith(("http://", "https://")):
                 raise ValueError(f"CORS origin {origin!r} must include the scheme, e.g. https://")
         return origins
+
+    # What the web app sends with every request it forwards, as
+    # `Authorization: Bearer <token>`; every route but /health refuses a
+    # request without it. API_SERVICE_TOKEN rather than FASTAPI_*: the name
+    # the web app reads, so one value in .env serves both.
+    service_token: SecretStr = Field(
+        default=None, validation_alias="API_SERVICE_TOKEN", validate_default=True
+    )
+
+    @field_validator("service_token", mode="before")
+    @classmethod
+    def _require_service_token_in_production(cls, value: object, info: ValidationInfo) -> object:
+        if value is None and is_debug(info):
+            return DEV_SERVICE_TOKEN
+        if value is None:
+            raise ValueError("API_SERVICE_TOKEN is required when FASTAPI_DEBUG is not true")
+        token = value.get_secret_value() if isinstance(value, SecretStr) else value
+        # An empty token would let in any request that sends `Bearer ` alone.
+        if isinstance(token, str) and not token.strip():
+            raise ValueError("API_SERVICE_TOKEN must not be blank")
+        if token == DEV_SERVICE_TOKEN and not is_debug(info):
+            raise ValueError(
+                "API_SERVICE_TOKEN must not be the development default when "
+                "FASTAPI_DEBUG is not true"
+            )
+        return value
 
     @property
     def cors_allow_all_origins(self) -> bool:

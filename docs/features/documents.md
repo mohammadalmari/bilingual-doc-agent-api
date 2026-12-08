@@ -74,9 +74,10 @@ table is a 404, like one that does not exist.
 
 ## Known costs and limits
 
-- **No login yet.** Like every route, both answer anyone who reaches the
-  API. The spec requires the forwarded login for source documents; that is
-  ticket 29.
+- **The login is the web app's.** Like every route but `/health`, these
+  answer only a request with the service credential, which the web app
+  sends once its demo login has passed. The API does not know who is
+  signed in, only that the request came through the web app.
 - **The file's checksum is not checked when it is served.** Ingestion
   checked it; hashing a large PDF on every range request would cost more
   than the rest of the request. A file replaced after ingestion is served
