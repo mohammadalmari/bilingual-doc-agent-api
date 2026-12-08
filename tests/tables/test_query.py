@@ -244,6 +244,17 @@ async def test_a_query_of_a_table_other_than_the_one_allowed_is_refused(
         await query_table(
             db,
             "SELECT column_1 FROM example_regional_figures_2023_sheet_2",
+            only={"example_regional_figures_2023_sheet_1"},
+        )
+
+
+async def test_one_allowed_table_given_as_a_string_is_refused_not_read_letter_by_letter(
+    db: AsyncSession, regional_figures: str
+) -> None:
+    with pytest.raises(TypeError, match="only"):
+        await query_table(
+            db,
+            "SELECT column_1 FROM example_regional_figures_2023_sheet_1",
             only="example_regional_figures_2023_sheet_1",
         )
 

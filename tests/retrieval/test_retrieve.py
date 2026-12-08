@@ -17,7 +17,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.chunk import chunk
 from app.ingestion.text import FullTextConfigurations
-from app.retrieval.service import DateRange, retrieve
+from app.retrieval.service import DateRange, SearchLanguage, retrieve
 from tests.conftest import MakeDocument
 from tests.helpers import ENGLISH_REPORT_TITLE, FULL_TEXT, HashingEmbedder, OrderKeepingReranker
 
@@ -511,6 +511,46 @@ async def test_a_date_range_keeps_only_documents_published_within_it_in_both_sea
     )
     by_full_text = await retrieve(
         db, unembedded, reranker, "pipelines", configurations=FULL_TEXT, date_range=date_range
+    )
+
+    assert {passage.document_id for passage in by_vector} == expected
+    assert {passage.document_id for passage in by_full_text} == expected
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        pytest.param("ar", {"arabic", "mixed"}, id="arabic"),
+        pytest.param("en", {"english", "mixed"}, id="english"),
+        pytest.param(None, {"arabic", "english", "mixed"}, id="any"),
+    ],
+)
+async def test_a_language_keeps_only_chunks_in_it_and_mixed_ones_in_both_searches(
+    db: AsyncSession,
+    embedder: HashingEmbedder,
+    unembedded: HashingEmbedder,
+    reranker: OrderKeepingReranker,
+    make_document: MakeDocument,
+    language: SearchLanguage | None,
+    expected: set[str],
+) -> None:
+    """Each text has the word pipeline, so that full-text search finds all three."""
+    await make_document(
+        "arabic", ["استبدلت الهيئة اثنين وأربعين كيلومترا من الأنابيب القديمة في المدينة pipeline"]
+    )
+    await make_document("english", ["The authority replaced 42 kilometres of old pipeline."])
+    await make_document("mixed", ["Pipeline الأنابيب replaced استبدلت"])
+
+    by_vector = await retrieve(
+        db,
+        embedder,
+        reranker,
+        ONLY_VECTOR_SEARCH_MATCHES,
+        configurations=FULL_TEXT,
+        language=language,
+    )
+    by_full_text = await retrieve(
+        db, unembedded, reranker, "pipelines", configurations=FULL_TEXT, language=language
     )
 
     assert {passage.document_id for passage in by_vector} == expected

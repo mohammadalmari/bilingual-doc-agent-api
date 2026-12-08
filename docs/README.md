@@ -19,6 +19,8 @@ How the API works and why it is built the way it is. The
   [ingestion](features/ingestion.md) page.
 - "Which events does a question produce, and in what order?" The
   [answering](features/answering.md) page.
+- "How does the agent decide to search or to query a table, and which
+  mode should the local model use?" The [agent](features/agent.md) page.
 - "How good are the answers, and how do I check a change?" The
   [evals](features/evals.md) page.
 - "How does the app reach Postgres, who commits, and how are tables

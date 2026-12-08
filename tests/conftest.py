@@ -196,6 +196,10 @@ def _build_settings(database_url: SecretStr, scratch: Path, overrides: dict[str,
         "ANTHROPIC_API_KEY": "not-a-key",
         # Production-mode apps write log files; keep them out of the project.
         "log_dir": scratch / "logs",
+        # The fixed router: the path the answering tests were written for
+        # before the agent, which they keep. Free tool choice, the default,
+        # is tested by the modules that override this.
+        "agent_mode": "router",
         **overrides,
     }
     # `_env_file=None`: ignore the developer's .env so runs are repeatable.

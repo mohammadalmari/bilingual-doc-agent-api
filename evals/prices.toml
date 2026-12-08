@@ -18,3 +18,9 @@ output = 10.00
 [models."claude-haiku-5-5"]
 input = 0.10
 output = 0.50
+
+# The local model on Ollama: no per-token charge. Its cost is the machine's,
+# which this table does not measure.
+[models."gemma4:e4b"]
+input = 0.0
+output = 0.0

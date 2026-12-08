@@ -18,6 +18,11 @@ from .environment import EnvironmentSettings, is_debug
 # One entry per provider `app.answering.chat_model` can build.
 type ChatModelProvider = Literal["anthropic", "ollama"]
 
+# How the agent picks its tools: `tools`, the model chooses freely and may
+# call several; `router`, the model only classifies the question and one
+# fixed path runs.
+type AgentMode = Literal["tools", "router"]
+
 
 class ModelsSettings(EnvironmentSettings):
     """Which models, and the credential the hosted one needs."""
@@ -71,6 +76,13 @@ class ModelsSettings(EnvironmentSettings):
 
     # The model's name as its provider spells it: an Ollama tag for ollama.
     chat_model: str = "claude-opus-5-5"
+
+    # tools: the model chooses which tools to call, and how often (the
+    # hosted model). router: a fixed path, for a model whose tool calling
+    # is unreliable; the model only says whether the question is one for a
+    # table. Which the local model uses is decided by evals, in
+    # docs/features/agent.md.
+    agent_mode: AgentMode = "tools"
 
     # Where the Ollama server listens. Read only when the provider is ollama.
     # A property of the machine, not of the mode: it stays set when the

@@ -1,8 +1,8 @@
 """
 Scoring one eval item, and a run of them.
 
-An item is asked of the answering function the API uses, `answer_question`,
-with the run's models and settings, and scored from the events it gives
+An item is asked of the agent the API uses, `answer_question`, with the
+run's models, settings and agent mode, and scored from the events it gives
 back. Retrieval recall at k comes from the retrieval function that
 answering calls, asked the same question on its own.
 
@@ -18,9 +18,11 @@ from dataclasses import dataclass
 from langchain_core.language_models import BaseChatModel
 from sqlalchemy import text
 
+from app.agent.graph import answer_question
 from app.answering.events import Citation, ErrorEvent, FinalEvent, PageLocator, StatusEvent
-from app.answering.service import answer_question, snippet
+from app.answering.service import snippet
 from app.core.database import SessionFactory
+from app.core.settings.models import AgentMode
 from app.evals.dataset import EvalItem, PageSource, Place, SheetSource
 from app.evals.judge import Judge
 from app.evals.prices import Price
@@ -54,6 +56,8 @@ class Run:
     chat_model: BaseChatModel
     threshold: float
     configurations: FullTextConfigurations
+    # How the agent uses its tools.
+    mode: AgentMode
     judge: Judge
     price: Price
     # How many of retrieval's passages count for retrieval recall.
@@ -154,7 +158,8 @@ async def _support(run: Run, final: FinalEvent) -> float | None:
 
 async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool, float]:
     """The answer's last event, whether the chat model was asked, and the seconds taken."""
-    asked_model = False
+    # With free tool choice the model is asked before anything else.
+    asked_model = run.mode == "tools"
     last: FinalEvent | ErrorEvent | None = None
     started = time.perf_counter()
     async with run.sessions() as session:
@@ -166,6 +171,7 @@ async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool,
             chat_model=run.chat_model,
             threshold=run.threshold,
             configurations=run.configurations,
+            mode=run.mode,
         ):
             # Writing a table's query is a call of the model too.
             if isinstance(event, StatusEvent) and event.step in ("querying", "answering"):

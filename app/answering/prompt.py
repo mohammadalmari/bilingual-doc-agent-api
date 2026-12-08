@@ -86,7 +86,7 @@ ANSWER_SCHEMA: dict[str, Any] = {
 _PASSAGE_TAG = re.compile(r"<(?=\s*/?\s*(?:passage|table))", re.IGNORECASE)
 
 
-def _as_text(untrusted: str) -> str:
+def as_text(untrusted: str) -> str:
     """
     Text from a document or a caller, unable to pass for the prompt's own
     tags. Without this a document could close its passage and open one
@@ -112,13 +112,13 @@ def build_messages(question: str, passages: Mapping[str, Passage]) -> list[BaseM
     """
     language = _LANGUAGE_NAMES[question_language(question)]
     shown = "\n".join(
-        f'<passage handle="{handle}">\n{_as_text(passage.text)}\n</passage>'
+        f'<passage handle="{handle}">\n{as_text(passage.text)}\n</passage>'
         for handle, passage in passages.items()
     )
     return [
         SystemMessage(SYSTEM_PROMPT),
         HumanMessage(
-            f"<passages>\n{shown}\n</passages>\n\nQuestion: {_as_text(question)}\n\n"
+            f"<passages>\n{shown}\n</passages>\n\nQuestion: {as_text(question)}\n\n"
             f"Answer in {language}."
         ),
     ]
@@ -139,7 +139,7 @@ def build_retry(messages: list[BaseMessage], previous: str) -> list[BaseMessage]
     """
     # The reply is the model's, but it may quote a passage, so it gets the
     # same treatment as one.
-    return [*messages, AIMessage(_as_text(previous)), HumanMessage(RETRY_PROMPT)]
+    return [*messages, AIMessage(as_text(previous)), HumanMessage(RETRY_PROMPT)]
 
 
 # --- the table path ----------------------------------------------------------
@@ -183,16 +183,17 @@ def _rows_text(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(" | ".join(cells) for cells in [header, *rows])
 
 
-def build_query_messages(
-    question: str, table: CatalogueEntry, first_rows: TableRows
-) -> list[BaseMessage]:
-    """The conversation that asks for a query: the table, then the question."""
+def table_text(table: CatalogueEntry, first_rows: TableRows) -> str:
+    """
+    An extracted table as a model is shown it to write a query: its name,
+    where it is, its columns with their headers, and its first rows.
+    """
     columns = "\n".join(
         [
             f"- {SOURCE_ROW} (integer): the row's number in the source table",
             *(
                 f"- {column.name} ({column.type}): header "
-                + (f'"{_as_text(column.header)}"' if column.header else "none")
+                + (f'"{as_text(column.header)}"' if column.header else "none")
                 for column in table.columns
             ),
         ]
@@ -200,21 +201,28 @@ def build_query_messages(
     sample = _rows_text(
         [SOURCE_ROW, *(column.name for column in table.columns)],
         [
-            [str(number), *(_as_text(_cell_text(value)) for value in values)]
+            [str(number), *(as_text(_cell_text(value)) for value in values)]
             for number, values in first_rows.rows
         ],
     )
-    shown = (
+    return (
         f'<table name="{EXTRACTED_SCHEMA}.{table.name}">\n'
-        f"From: {_as_text(table.place)}\n"
+        f"From: {as_text(table.place)}\n"
         f"Rows: {table.first_row} to {table.last_row} ({table.row_count} rows)\n"
         f"Columns:\n{columns}\n"
         f"First rows:\n{sample}\n"
         "</table>"
     )
+
+
+def build_query_messages(
+    question: str, table: CatalogueEntry, first_rows: TableRows
+) -> list[BaseMessage]:
+    """The conversation that asks for a query: the table, then the question."""
+    shown = table_text(table, first_rows)
     return [
         SystemMessage(QUERY_PROMPT),
-        HumanMessage(f"{shown}\n\nQuestion: {_as_text(question)}"),
+        HumanMessage(f"{shown}\n\nQuestion: {as_text(question)}"),
     ]
 
 

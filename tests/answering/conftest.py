@@ -1,19 +1,25 @@
 """
 Fixtures for the answering tests: a chat model that says what the test
 scripted.
+
+The model is asked three kinds of thing. The answer, and a table's query,
+are recorded in `prompts`: one entry per call of the answer model, which is
+what the tests count. Which tool to call (free tool choice) and whether a
+question is one for a table (the fixed router) are the agent's decisions,
+recorded apart in `decisions`.
 """
 
 import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, override
+from typing import Any, Literal, override
 
 import pytest
 from fastapi import FastAPI
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
-from langchain_core.messages import AIMessageChunk, BaseMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
@@ -90,8 +96,22 @@ class ScriptedChatModel(BaseChatModel):
     sql: str | None = None
     # Raised in place of replying.
     error: Exception | None = None
-    # What the model was asked, one entry per call.
+    # The router's reply. None: "table" when `sql` is scripted, else "documents".
+    route: str | None = None
+    # Raised in place of a tool call or a route, and nowhere else.
+    decision_error: Exception | None = None
+    # The tools it calls with free tool choice: one list of (tool, arguments)
+    # per time it is asked, and none once the list runs out. None: search
+    # the question as asked, then query with `sql` if it is scripted.
+    tool_calls: list[list[tuple[str, dict[str, Any]]]] | None = None
+    # What the answer model was asked, one entry per call: answers and
+    # table queries.
     prompts: list[str] = Field(default_factory=list)
+    # What the agent's decisions were made from, one entry per call.
+    decisions: list[str] = Field(default_factory=list)
+    # What this copy of the model is for: set by `bind_tools` and by asking
+    # for the router's schema.
+    role: Literal["answer", "route", "tools"] = "answer"
 
     @property
     @override
@@ -102,7 +122,14 @@ class ScriptedChatModel(BaseChatModel):
     def with_structured_output(
         self, schema: dict[str, Any] | type, *, include_raw: bool = False, **kwargs: Any
     ) -> Runnable[LanguageModelInput, dict[str, Any] | BaseModel]:
+        if isinstance(schema, dict) and schema.get("title") == "Route":
+            # A shallow copy: the lists that record calls are the same lists.
+            return self.model_copy(update={"role": "route"}) | JsonOutputParser()
         return self | JsonOutputParser()
+
+    @override
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Runnable[LanguageModelInput, AIMessage]:
+        return self.model_copy(update={"role": "tools"})
 
     @override
     def _generate(
@@ -123,11 +150,22 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
         prompt = "\n".join(str(message.content) for message in messages)
-        self.prompts.append(prompt)
+        if self.role != "answer":
+            self.decisions.append(prompt)
+            if self.decision_error is not None:
+                raise self.decision_error
+            if self.role == "tools":
+                yield self._tool_calls(messages)
+                return
+        else:
+            self.prompts.append(prompt)
         if self.error is not None:
             raise self.error
 
-        if _SHOWN_TABLE.search(prompt):
+        if self.role == "route":
+            route = self.route or ("table" if self.sql is not None else "documents")
+            reply = json.dumps({"route": route})
+        elif _SHOWN_TABLE.search(prompt):
             assert self.sql is not None, "The model was asked for a query: script its `sql`"
             reply = json.dumps({"sql": self.sql}, ensure_ascii=False)
         elif self.raw_reply is not None:
@@ -146,6 +184,35 @@ class ScriptedChatModel(BaseChatModel):
         yield ChatGenerationChunk(
             message=AIMessageChunk(
                 content=pieces[-1],
+                usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
+                response_metadata={"normalized_finish_reason": self.finish_reason},
+                chunk_position="last",
+            )
+        )
+
+    def _tool_calls(self, messages: list[BaseMessage]) -> ChatGenerationChunk:
+        """The tool calls of this round, as one reply."""
+        asked = sum(isinstance(message, AIMessage) for message in messages)
+        if self.tool_calls is not None:
+            rounds = self.tool_calls
+        else:
+            question = next(m.content for m in messages if isinstance(m, HumanMessage))
+            rounds = [[("search_documents", {"question": question})]]
+            if self.sql is not None:
+                rounds.append([("query_table", {"sql": self.sql})])
+        calls = rounds[asked] if asked < len(rounds) else []
+        return ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="" if calls else "Found enough.",
+                tool_call_chunks=[
+                    {
+                        "name": name,
+                        "args": json.dumps(arguments, ensure_ascii=False),
+                        "id": f"call_{asked}_{index}",
+                        "index": index,
+                    }
+                    for index, (name, arguments) in enumerate(calls)
+                ],
                 usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
                 response_metadata={"normalized_finish_reason": self.finish_reason},
                 chunk_position="last",

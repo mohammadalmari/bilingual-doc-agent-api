@@ -118,3 +118,15 @@ def test_a_provider_the_app_cannot_build_is_refused() -> None:
 
     with pytest.raises(ValidationError, match="chat_model_provider"):
         Settings(_env_file=None, debug=True, **given)
+
+
+def test_the_agent_chooses_its_tools_freely_unless_set_to_the_fixed_router() -> None:
+    assert Settings(_env_file=None, debug=True).agent_mode == "tools"
+    assert Settings(_env_file=None, debug=True, agent_mode="router").agent_mode == "router"
+
+
+def test_an_agent_mode_the_app_does_not_have_is_refused() -> None:
+    given: dict[str, Any] = {"agent_mode": "planner"}
+
+    with pytest.raises(ValidationError, match="agent_mode"):
+        Settings(_env_file=None, debug=True, **given)

@@ -1,4 +1,4 @@
-"""The question endpoint: the answering function over server-sent events."""
+"""The question endpoint: the agent's answer over server-sent events."""
 
 from collections.abc import AsyncIterable
 from typing import Annotated
@@ -7,8 +7,8 @@ from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, StringConstraints
 
+from app.agent.graph import answer_question
 from app.answering.chat_model import ChatModelDep
-from app.answering.service import answer_question
 from app.core.database import SessionDep
 from app.core.settings import SettingsDep
 from app.ingestion.embedder import EmbedderDep
@@ -43,7 +43,9 @@ async def ask(
 
     The response is a stream of server-sent events, each with JSON data:
 
-    - `status`: the step that is running, `searching` then `answering`.
+    - `status`: the step that is running: `searching` for each search of
+      the documents, `querying` for each query of a table found, and
+      `answering` once the answer is being written.
     - `token`: a piece of answer text, in order.
     - `citation`: a citation of the sentence just streamed: the passage's
       handle, the document's id and title, the locator (the physical page,
@@ -67,5 +69,6 @@ async def ask(
         chat_model=chat_model,
         threshold=settings.reranker_threshold,
         configurations=FullTextConfigurations.from_settings(settings),
+        mode=settings.agent_mode,
     ):
         yield ServerSentEvent(event=event.event, data=event)

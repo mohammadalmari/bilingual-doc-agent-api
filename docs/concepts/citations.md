@@ -54,11 +54,13 @@ is one chunk on that page, and is cited to the page like any of its text.
 
 Retrieval returns passages, each with its chunk's text, the document's id
 and titles, and the page's number and label, or the sheet and its rows.
-When the best passage is a table, answering first replaces it with the
-result of a query the model wrote over the table, under the same handle;
-the rows the result came from become the passage's rows (a PDF table's
-passage keeps its page). Answering labels them `P1`,
-`P2`, … and shows the model only `<passage handle="P1">` and the text.
+The [agent](../features/agent.md) labels them `P1`, `P2`, … in the order
+its searches found them, the same chunk keeping its handle. When it
+queries a table it found, the result of the query the model wrote first
+replaces the table's passage, under the same handle; the rows the result
+came from become the passage's rows (a PDF table's passage keeps its
+page). Answering shows the model only `<passage handle="P1">` and the
+text.
 
 The model returns sentences, each with a list of handles. For each
 sentence the server keeps the handles that are keys of this question's

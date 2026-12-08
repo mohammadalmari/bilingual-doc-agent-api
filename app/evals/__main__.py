@@ -6,9 +6,11 @@ The eval command: score the answering function on the eval dataset.
 asks every item of `evals/dataset.toml` of the corpus in the database,
 with the models the settings name, prints the scores and writes them, item
 by item, to a file under `data/evals/runs/`. The embedding model, the chat
-model and the full-text configurations can be chosen for one run:
+model, the agent mode and the full-text configurations can be chosen for one
+run:
 
     uv run python -m app.evals run --chat-model claude-sonnet-5-5 --item ar-wdr-2026-1
+    uv run python -m app.evals run --agent-mode router
 
 The chunks must have been indexed and embedded under the models and
 configurations chosen. A dataset that does not check out, a chat model with
@@ -76,6 +78,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--embedding-model", help="instead of FASTAPI_EMBEDDING_MODEL")
     run.add_argument("--chat-model", help="instead of FASTAPI_CHAT_MODEL")
+    run.add_argument(
+        "--agent-mode", choices=["tools", "router"], help="instead of FASTAPI_AGENT_MODE"
+    )
     run.add_argument("--full-text-arabic", help="instead of FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC")
     run.add_argument(
         "--full-text-english", help="instead of FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH"
@@ -102,6 +107,7 @@ def _run_settings(arguments: argparse.Namespace, settings: Settings) -> Settings
     chosen = {
         "embedding_model": arguments.embedding_model,
         "chat_model": arguments.chat_model,
+        "agent_mode": arguments.agent_mode,
         "full_text_configuration_arabic": arguments.full_text_arabic,
         "full_text_configuration_english": arguments.full_text_english,
     }
@@ -176,6 +182,7 @@ async def _run(
             chat_model=chat_model,
             threshold=settings.reranker_threshold,
             configurations=FullTextConfigurations.from_settings(settings),
+            mode=settings.agent_mode,
             judge=judge,
             price=price,
             k=arguments.k,
@@ -192,6 +199,7 @@ async def _run(
             reranker_model=settings.reranker_model,
             reranker_threshold=settings.reranker_threshold,
             chat_model=settings.chat_model,
+            agent_mode=settings.agent_mode,
             full_text_configuration_arabic=run.configurations.arabic,
             full_text_configuration_english=run.configurations.english,
             judge_model=JUDGE_MODEL,

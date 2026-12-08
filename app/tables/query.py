@@ -309,13 +309,13 @@ async def query_table(
     session: AsyncSession,
     statement: str,
     *,
-    only: str | None = None,
+    only: Collection[str] | None = None,
     row_limit: int = ROW_LIMIT,
     timeout_milliseconds: int = TIMEOUT_MILLISECONDS,
 ) -> TableResult:
     """
-    Check one statement and run it over the extracted tables, or over the
-    one named `only`: any other is refused.
+    Check one statement and run it over the extracted tables, or over those
+    named in `only`: any other is refused.
 
     Raises `TableQueryRejectedError` when the check refuses it, and
     `TableQueryFailedError` when the database cannot run it.
@@ -323,6 +323,9 @@ async def query_table(
     Ends the session's transaction before it starts and after it is done,
     by rolling back: commit what the session has written before calling it.
     """
+    if isinstance(only, str):
+        # A string is a collection of its characters, which name no table.
+        raise TypeError("only takes a collection of table names, not one name as a string")
     # SET TRANSACTION must come first in a transaction.
     await session.rollback()
     try:
@@ -334,7 +337,7 @@ async def query_table(
             entry.name: entry for entry in map(_entry, await connection.execute(text(_CATALOGUE)))
         }
         if only is not None:
-            entries = {name: entry for name, entry in entries.items() if name == only}
+            entries = {name: entry for name, entry in entries.items() if name in only}
         checked = check_query(statement, entries)
         await connection.execute(text(f"SET LOCAL ROLE {TABLE_READER_ROLE}"))
         await connection.execute(text(f"SET LOCAL statement_timeout = {int(timeout_milliseconds)}"))

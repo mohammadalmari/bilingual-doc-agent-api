@@ -327,6 +327,27 @@ async def test_the_models_and_full_text_configurations_are_chosen_for_one_run(
     assert len(outcome.report.items[0].retrieved) <= 3
 
 
+@pytest.mark.parametrize("mode", ["tools", "router"])
+async def test_a_run_asks_the_agent_in_the_mode_chosen_and_records_it(
+    evaluate: Evaluate, english_report: str, mode: str
+) -> None:
+    outcome = await evaluate(
+        [PIPELINE_ITEM],
+        replies={PIPELINE_QUESTION: [PIPELINE]},
+        arguments=["--agent-mode", mode],
+    )
+
+    assert outcome.status == 0, outcome.stderr
+    assert outcome.report is not None
+    assert outcome.report.parameters.agent_mode == mode
+    [result] = outcome.report.items
+    assert result.scores.citation_recall == 1.0
+    # With free tool choice the model is asked twice before the answer: a
+    # search, then nothing more.
+    calls = 3 if mode == "tools" else 1
+    assert result.input_tokens == calls * 120
+
+
 @pytest.mark.parametrize(
     ("arguments", "items", "says"),
     [
