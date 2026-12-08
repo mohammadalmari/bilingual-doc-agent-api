@@ -2,7 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from asyncer import asyncify
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 
 from app.answering import router as questions
 from app.answering.chat_model import build_chat_model
@@ -12,6 +12,7 @@ from app.core.database import check_connection, create_engine, create_session_fa
 from app.core.logs import configure_logging
 from app.core.security import install_security
 from app.core.security.middleware import OPENAPI_URL
+from app.core.security.service_token import require_service_token
 from app.core.settings import Settings, get_settings
 from app.core.settings.security import MAX_BODY_SIZE
 from app.core.tracing import build_tracer
@@ -72,10 +73,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     install_security(app, settings)
+    # Open to load balancers and the compose health check, which have no
+    # token; it says nothing about the documents.
     app.include_router(health.router)
-    app.include_router(questions.router)
-    app.include_router(documents.router)
-    app.include_router(conversations.router)
+    # Everything else answers the web app only. A new router goes in here.
+    web_app_only = APIRouter(dependencies=[Depends(require_service_token)])
+    web_app_only.include_router(questions.router)
+    web_app_only.include_router(documents.router)
+    web_app_only.include_router(conversations.router)
+    app.include_router(web_app_only)
 
     return app
 

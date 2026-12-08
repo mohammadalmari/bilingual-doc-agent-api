@@ -28,6 +28,17 @@ def sheet_rows_path(document_id: str, sheet: str) -> str:
     return f"{DOCUMENTS}/{document_id}/sheets/{sheet}/rows"
 
 
+# The service credential every app in the tests is built with, which the
+# shared client sends. Not the development default: that is checked to be
+# the default on its own.
+SERVICE_TOKEN = "test-service-token"
+
+
+def bearer(token: str) -> dict[str, str]:
+    """The header the web app sends the service credential in."""
+    return {"Authorization": f"Bearer {token}"}
+
+
 # Nothing listens on port 1, so connecting is refused at once.
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://nobody@127.0.0.1:1/nowhere"
 

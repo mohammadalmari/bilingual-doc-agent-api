@@ -29,7 +29,8 @@
 #
 # Values come from the shell or from .env beside this file. POSTGRES_PASSWORD
 # is required, and so are the web app's DEMO_USERNAME, DEMO_PASSWORD,
-# SESSION_SECRET and API_SERVICE_TOKEN. The API's own variables passed on are the ones below, and
+# SESSION_SECRET and API_SERVICE_TOKEN, which the API checks too. The API's
+# own variables passed on are the ones below, and
 # FASTAPI_SOURCES_DIR names the documents' folder to mount; the rest of .env
 # (FASTAPI_DEBUG, DATABASE_URL) is for running it natively and is not read
 # here. See the README, "Running with compose".
@@ -40,6 +41,9 @@ x-api-environment: &api-environment
   DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bilingual_doc_agent
   # The name the web app asks for, on the compose network.
   FASTAPI_ALLOWED_HOSTS: api
+  # The credential the web app sends; the API refuses requests without it.
+  # The web service is given the same variable.
+  API_SERVICE_TOKEN: ${API_SERVICE_TOKEN:?set API_SERVICE_TOKEN}
   # Switching between the hosted and the local model is these two. The
   # agent mode follows the provider unless it is set.
   FASTAPI_CHAT_MODEL_PROVIDER: ${FASTAPI_CHAT_MODEL_PROVIDER:-}

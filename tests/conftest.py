@@ -45,12 +45,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 # The tests pin every setting they depend on, so nothing may leak in from the
-# shell: drop all FASTAPI_* variables for this process. Then turn debug on,
+# shell: drop all FASTAPI_* variables, and the service credential, for this
+# process. Then turn debug on,
 # because importing app.main builds the module-level app from the environment
 # (the tests never use that app), and outside debug it refuses to start
 # without FASTAPI_ALLOWED_HOSTS.
 for _name in [name for name in os.environ if name.startswith("FASTAPI_")]:
     del os.environ[_name]
+os.environ.pop("API_SERVICE_TOKEN", None)
 os.environ["FASTAPI_DEBUG"] = "true"
 
 from app.answering.chat_model import get_chat_model  # noqa: E402
@@ -74,11 +76,13 @@ from tests.helpers import (  # noqa: E402
     ENGLISH_REPORT_PDF,
     FULL_TEXT,
     REGIONAL_FIGURES,
+    SERVICE_TOKEN,
     SPREADSHEET,
     TABLES_REPORT,
     TABLES_REPORT_PDF,
     HashingEmbedder,
     OrderKeepingReranker,
+    bearer,
     page_row,
 )
 
@@ -194,6 +198,8 @@ def _build_settings(database_url: SecretStr, scratch: Path, overrides: dict[str,
         # Not a key. Set so that production-mode apps start, and so that one
         # in the developer's shell is never used.
         "ANTHROPIC_API_KEY": "not-a-key",
+        # What the shared client sends, as the web app would.
+        "API_SERVICE_TOKEN": SERVICE_TOKEN,
         # Production-mode apps write log files; keep them out of the project.
         "log_dir": scratch / "logs",
         # The fixed router: the path the answering tests were written for
@@ -320,6 +326,17 @@ async def db(app: FastAPI) -> AsyncGenerator[AsyncSession]:
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncGenerator[AsyncClient]:
+    """A client that calls the API as the web app does, with the service credential."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url="http://localhost", headers=bearer(SERVICE_TOKEN)
+    ) as client:
+        yield client
+
+
+@pytest.fixture
+async def stranger(app: FastAPI) -> AsyncGenerator[AsyncClient]:
+    """A client that calls the API directly, without the service credential."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://localhost") as client:
         yield client

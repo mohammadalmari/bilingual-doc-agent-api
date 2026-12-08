@@ -107,10 +107,12 @@ re-ranker also needs its refusal threshold in
 name in `FASTAPI_DOCUMENT_NAME_THRESHOLDS`, or the app does not start. Then ask:
 
 ```bash
-curl -N http://127.0.0.1:8000/questions -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'
+curl -N http://127.0.0.1:8000/questions -H 'Authorization: Bearer dev-only-service-token' -H 'Content-Type: application/json' -d '{"question": "What does the report say about leakage?"}'
 ```
 
-The answer streams as server-sent events, with a citation to the document
+Every route but `/health` answers only the web app, which sends the
+service credential `API_SERVICE_TOKEN`; in debug mode it is
+`dev-only-service-token`, as above. The answer streams as server-sent events, with a citation to the document
 and page for every sentence (see
 [docs/features/answering.md](docs/features/answering.md)). The chat model
 is Claude by default and needs `ANTHROPIC_API_KEY`; without it the app
@@ -138,7 +140,8 @@ what was run. Pull it once with `ollama pull gemma4:e4b`. Ollama is
 looked for at `http://localhost:11434`; `FASTAPI_OLLAMA_BASE_URL` points
 elsewhere.
 
-The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8000/docs.
+The API runs at http://127.0.0.1:8000 and interactive docs at http://127.0.0.1:8000/docs;
+their Authorize button takes the service credential.
 
 ## Configuration
 
@@ -146,7 +149,8 @@ Settings are read from environment variables, falling back to `api/.env`; see
 `.env.example` for every variable. `FASTAPI_DEBUG` is the one switch between
 development and production behaviour, and production is the default: without
 `FASTAPI_DEBUG=true` the app refuses to start unless `FASTAPI_ALLOWED_HOSTS`
-is set, and `ANTHROPIC_API_KEY` too when the chat model is the hosted one;
+and `API_SERVICE_TOKEN` are set (the token must not be the development
+default), and `ANTHROPIC_API_KEY` too when the chat model is the hosted one;
 it serves no interactive docs, redirects HTTP to HTTPS, and only allows the
 CORS origins you list.
 
@@ -191,7 +195,8 @@ compose` command needs these five, so put them in `.env`:
 - `SESSION_SECRET`, at least 32 characters (`openssl rand -base64 32`):
   signs the web app's session cookie.
 - `API_SERVICE_TOKEN`: the credential the web app sends the API with every
-  request (`openssl rand -hex 32`). The API does not check it yet.
+  request (`openssl rand -hex 32`). Compose gives the same value to both,
+  and the API refuses every request but the health check without it.
 
 The web repo's `.env.example` says more about the last four. It passes
 on the chat model's settings

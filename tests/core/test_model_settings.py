@@ -112,6 +112,7 @@ def test_production_settings_for_the_local_model_need_no_key_for_the_hosted_one(
         chat_model_provider="ollama",
         chat_model="gemma4:e4b",
         ANTHROPIC_API_KEY=None,
+        API_SERVICE_TOKEN="not-a-token",
     )
 
     assert settings.anthropic_api_key is None

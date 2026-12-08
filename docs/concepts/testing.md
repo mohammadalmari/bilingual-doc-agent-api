@@ -62,7 +62,8 @@ the same database; `tests/core/test_production.py` does.
 
 | Fixture | Gives |
 | ------- | ----- |
-| `client` | An HTTP client that calls the app in-process |
+| `client` | An HTTP client that calls the app in-process, as the web app does: with the service credential the test settings pin |
+| `stranger` | The same client without the service credential, for the refusals |
 | `app` | The app, for `dependency_overrides` |
 | `db` | A session from the app's own factory. Commit what a request should see |
 | `settings` | The settings the app was built with |

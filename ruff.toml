@@ -20,7 +20,8 @@ select = [
 ]
 
 [lint.per-file-ignores]
-"tests/**" = ["S101"] # allow assert in tests
+# assert in tests; and the credentials there are made up for the test.
+"tests/**" = ["S101", "S105", "S106"]
 
 [lint.mccabe]
 max-complexity = 10
