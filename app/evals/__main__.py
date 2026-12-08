@@ -11,6 +11,7 @@ run:
 
     uv run python -m app.evals run --chat-model claude-sonnet-5-5 --item ar-wdr-2026-1
     uv run python -m app.evals run --agent-mode router
+    uv run python -m app.evals run --answer-only
 
 The chunks must have been indexed and embedded under the models and
 configurations chosen. A dataset that does not check out, a chat model with
@@ -78,8 +79,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--embedding-model", help="instead of FASTAPI_EMBEDDING_MODEL")
     run.add_argument("--chat-model", help="instead of FASTAPI_CHAT_MODEL")
-    run.add_argument(
+    how = run.add_mutually_exclusive_group()
+    how.add_argument(
         "--agent-mode", choices=["tools", "router"], help="instead of FASTAPI_AGENT_MODE"
+    )
+    how.add_argument(
+        "--answer-only",
+        action="store_true",
+        help="no agent: answer from retrieval's passages, with no tool or route asked for",
     )
     run.add_argument("--full-text-arabic", help="instead of FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC")
     run.add_argument(
@@ -155,7 +162,10 @@ async def _check_database(run: Run, embedding_model: str) -> None:
                     f"configurations {run.configurations.arabic} (Arabic) and "
                     f"{run.configurations.english} (other words) give with the current "
                     "code: the chunks are not indexed under them, or the text handling "
-                    "changed since. Run the chunk and embed stages with them configured first"
+                    "changed since. Index them again first, with "
+                    f"FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC={run.configurations.arabic} and "
+                    f"FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH={run.configurations.english}: "
+                    "uv run python -m app.ingestion index"
                 )
 
 
@@ -187,6 +197,7 @@ async def _run(
             judge=judge,
             price=price,
             k=arguments.k,
+            answer_only=arguments.answer_only,
         )
         await _check_database(run, embedder.model)
         results = await run_items(run, items)
@@ -200,7 +211,8 @@ async def _run(
             reranker_model=settings.reranker_model,
             reranker_threshold=settings.reranker_threshold,
             chat_model=settings.chat_model,
-            agent_mode=settings.agent_mode,
+            agent_mode=None if arguments.answer_only else settings.agent_mode,
+            answer_only=arguments.answer_only,
             full_text_configuration_arabic=run.configurations.arabic,
             full_text_configuration_english=run.configurations.english,
             judge_model=JUDGE_MODEL,

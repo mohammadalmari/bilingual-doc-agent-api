@@ -307,6 +307,11 @@ judges. The call's tokens count in `final.usage`.
   (below) were better with the router, and the hosted model's tool calling
   is reliable, so each gets the mode it answers best in without a second
   setting to switch; `FASTAPI_AGENT_MODE` still overrides either.
+- **The local model is `gemma4:e4b`, not ALLaM or Jais.** Scored as
+  answer-only models on the 24 current eval items (provisional), ALLaM
+  and Jais were well below `gemma4:e4b` answering alone (correctness
+  0.53 and 0.13 against 0.82) and answered questions the documents do
+  not; see [evals](evals.md#the-embedding-and-local-model-comparison-provisional).
 - **The router searches before it classifies.** Both of its routes start
   with a search, and a question with no table among its passages has
   nothing to query, so the model is asked for the route only then. A

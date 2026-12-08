@@ -47,6 +47,19 @@ def unembedded() -> HashingEmbedder:
 # --- vector search ---
 
 
+async def test_the_question_is_embedded_as_a_query_and_the_chunks_were_embedded_as_passages(
+    db: AsyncSession, embedder: HashingEmbedder, reranker: OrderKeepingReranker, english_report: str
+) -> None:
+    """A model with prefixes (multilingual-e5) is told which of the two each text is."""
+    assert set(embedder.kinds) == {"passage"}
+
+    await retrieve(
+        db, embedder, reranker, "kilometres of pipeline replaced", configurations=FULL_TEXT
+    )
+
+    assert embedder.kinds[-1] == "query"
+
+
 async def test_the_best_passage_is_the_one_about_the_question_with_where_it_is_from(
     db: AsyncSession, embedder: HashingEmbedder, reranker: OrderKeepingReranker, english_report: str
 ) -> None:

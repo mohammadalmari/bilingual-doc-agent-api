@@ -21,6 +21,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.chunk import chunk, estimated_tokens
 from app.ingestion.embed import embed
+from app.ingestion.embedder import EmbeddingKind
 from app.ingestion.extract import DocumentDetails, extract
 from app.ingestion.models import Chunk, Document, Embedding, Page
 from tests.helpers import (
@@ -344,9 +345,9 @@ async def test_the_model_is_given_the_documents_titles_and_the_heading_with_the_
             self.given: list[str] = []
 
         @override
-        def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        def embed(self, texts: Sequence[str], *, kind: EmbeddingKind) -> list[list[float]]:
             self.given.extend(texts)
-            return super().embed(texts)
+            return super().embed(texts, kind=kind)
 
     both = DocumentDetails(id="both", title_en="Annual Report", title_ar="التقرير السنوي")
     await extract(db, ENGLISH_REPORT_PDF, both)
@@ -357,6 +358,8 @@ async def test_the_model_is_given_the_documents_titles_and_the_heading_with_the_
 
     finances = next(text for text in recording.given if "58.3 million dinars" in text)
     assert finances.split("\n")[:3] == ["Annual Report", "التقرير السنوي", "Finances"]
+    # For a model with prefixes, a chunk is a passage, not a query.
+    assert set(recording.kinds) == {"passage"}
 
 
 async def test_chunks_are_given_to_the_model_in_batches(
@@ -377,7 +380,7 @@ async def test_chunks_are_given_to_the_model_in_batches(
 async def test_a_model_whose_vectors_are_another_size_is_refused(db: AsyncSession) -> None:
     class Small(HashingEmbedder):
         @override
-        def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        def embed(self, texts: Sequence[str], *, kind: EmbeddingKind) -> list[list[float]]:
             return [[0.6, 0.8, 0.0] for _ in texts]
 
     await extract(db, ENGLISH_REPORT_PDF, DETAILS)

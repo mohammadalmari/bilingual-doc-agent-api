@@ -12,22 +12,39 @@ one. Its retrieval recall is not scored: the follow-up as written is not
 what is searched, and the standalone question it is rewritten into is the
 agent's.
 
+An answer-only run (`Run.answer_only`) leaves the agent out: retrieval's
+passages for the question go straight to the answering step, and the chat
+model is asked for nothing but the answer (and, for a follow-up, the
+standalone question). No tool is offered and no route asked for. It is how
+a model whose tool calling is not to be relied on is scored on answering
+alone.
+
 Items run one after another, so that one item's latency is not another's
 wait.
 """
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
 from sqlalchemy import text
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.agent.graph import answer_question
-from app.agent.rewrite import PastTurn
-from app.answering.events import Citation, ErrorEvent, FinalEvent, PageLocator, StatusEvent
-from app.answering.service import snippet
+from app.agent.rewrite import PastTurn, follow_up_language, standalone_question
+from app.answering.events import (
+    AnswerEvent,
+    Citation,
+    ErrorEvent,
+    FinalEvent,
+    PageLocator,
+    StatusEvent,
+    Usage,
+)
+from app.answering.refusal import question_language
+from app.answering.service import answer_from_passages, make_handles, snippet
 from app.core.database import SessionFactory
 from app.core.settings.models import AgentMode
 from app.evals.dataset import EvalItem, PageSource, Place, SheetSource
@@ -71,6 +88,8 @@ class Run:
     price: Price
     # How many of retrieval's passages count for retrieval recall.
     k: int
+    # Answer from retrieval's passages with no agent: `mode` is not used.
+    answer_only: bool = False
 
 
 def _place(citation: Citation) -> Place:
@@ -181,27 +200,69 @@ async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool,
     return await _answer(run, item.question, history)
 
 
+async def answer_only(
+    run: Run, session: AsyncSession, question: str, history: Sequence[PastTurn]
+) -> AsyncIterator[AnswerEvent]:
+    """
+    The answer with no agent: the question (a follow-up rewritten first, as
+    the agent does) searched as it is, and its passages answered from.
+    Ends in an `error` event, not an exception, as `answer_question` does.
+    """
+    usages: list[Usage | None] = []
+    try:
+        language = question_language(question)
+        if history:
+            language = follow_up_language(question, history)
+            question, usage = await standalone_question(question, history, run.chat_model)
+            usages.append(usage)
+        passages = await retrieve(
+            session, run.embedder, run.reranker, question, configurations=run.configurations
+        )
+        async for event in answer_from_passages(
+            question,
+            make_handles(passages),
+            run.chat_model,
+            threshold=run.threshold,
+            usages=usages,
+            language=language,
+        ):
+            yield event
+    except Exception as failure:
+        # The run goes on to the next item; the reason is in the log and
+        # the item's error.
+        logger.exception("Answering without the agent failed")
+        yield ErrorEvent(message=f"answering failed: {type(failure).__name__}: {failure}")
+
+
+def _events(
+    run: Run, session: AsyncSession, question: str, history: list[PastTurn]
+) -> AsyncIterator[AnswerEvent]:
+    if run.answer_only:
+        return answer_only(run, session, question, history)
+    return answer_question(
+        question,
+        session=session,
+        embedder=run.embedder,
+        reranker=run.reranker,
+        chat_model=run.chat_model,
+        threshold=run.threshold,
+        name_threshold=run.name_threshold,
+        configurations=run.configurations,
+        mode=run.mode,
+        history=history,
+    )
+
+
 async def _answer(
     run: Run, question: str, history: list[PastTurn]
 ) -> tuple[FinalEvent | ErrorEvent, bool, float]:
     # With free tool choice the model is asked before anything else, and a
     # follow-up is rewritten by it first.
-    asked_model = run.mode == "tools" or bool(history)
+    asked_model = (run.mode == "tools" and not run.answer_only) or bool(history)
     last: FinalEvent | ErrorEvent | None = None
     started = time.perf_counter()
     async with run.sessions() as session:
-        async for event in answer_question(
-            question,
-            session=session,
-            embedder=run.embedder,
-            reranker=run.reranker,
-            chat_model=run.chat_model,
-            threshold=run.threshold,
-            name_threshold=run.name_threshold,
-            configurations=run.configurations,
-            mode=run.mode,
-            history=history,
-        ):
+        async for event in _events(run, session, question, history):
             # Writing a table's query is a call of the model too.
             if isinstance(event, StatusEvent) and event.step in ("querying", "answering"):
                 asked_model = True

@@ -204,6 +204,13 @@ class Embedding(SQLModel, table=True):
             postgresql_ops={"vector": "vector_cosine_ops"},
             postgresql_where=text("model = 'BAAI/bge-m3'"),
         ),
+        Index(
+            "ix_embedding_vector_multilingual_e5_large",
+            "vector",
+            postgresql_using="hnsw",
+            postgresql_ops={"vector": "vector_cosine_ops"},
+            postgresql_where=text("model = 'intfloat/multilingual-e5-large'"),
+        ),
     )
 
     chunk_id: int = Field(foreign_key="chunk.id", ondelete="CASCADE", primary_key=True)

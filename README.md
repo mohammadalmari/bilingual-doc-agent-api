@@ -82,6 +82,12 @@ uv run python -m app.ingestion chunk
 uv run python -m app.ingestion embed
 ```
 
+After changing a full-text configuration
+(`FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC` or `_ENGLISH`),
+`uv run python -m app.ingestion index` indexes the stored chunks again
+under it, keeping their embeddings. A second embedding model needs only
+`embed`, run with `FASTAPI_EMBEDDING_MODEL` naming it.
+
 Arabic and English PDFs both work. A PDF with a page whose text comes out
 garbled, reversed or as a picture is kept out of the corpus whole, and
 `grade` and `extract` say which page and why.
@@ -267,6 +273,8 @@ uv run alembic upgrade head  # apply the migrations to the database .env names
 uv run alembic check         # do the models and that database agree?
 uv run python -m app.ingestion sources  # regenerate sources/SOURCES.md after editing the manifest
 uv run python -m app.evals run  # score the answers on evals/dataset.toml; asks the hosted models, so it costs money
+uv run python -m app.ingestion index  # re-index the chunks for full-text search after changing a configuration
+uv run python -m app.evals run --answer-only  # score a chat model on answering alone, with no agent
 ```
 
 The eval run needs the ingested corpus and the models the app answers with,

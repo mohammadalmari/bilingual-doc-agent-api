@@ -268,7 +268,7 @@ async def retrieve(
         "language": language,
     }
     # The model blocks for as long as it computes.
-    [vector] = await asyncify(embedder.embed)([question])
+    [vector] = await asyncify(embedder.embed)([question], kind="query")
     connection = await session.connection()
     nearest = await connection.scalars(
         _NEAREST, {"question": vector, "model": embedder.model, "limit": LEG_LIMIT, **scope}

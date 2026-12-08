@@ -8,7 +8,8 @@ A chunk never leaves its page (ADR 1), so a citation to a chunk is a
 citation to one page. A document with a page that failed its extraction
 grade gets no chunks: it is not in the corpus (ADR 8). Running the stage
 again replaces the chunks, and with them their embeddings; it does not read
-the PDF again.
+the PDF again. `reindex` only parses the chunks again under other full-text
+configurations, keeping the chunks and their embeddings.
 """
 
 import re
@@ -18,7 +19,7 @@ from itertools import accumulate
 
 from sqlalchemy import ColumnElement, func, insert, literal, type_coerce
 from sqlalchemy.dialects.postgresql import REGCONFIG, TSVECTOR
-from sqlmodel import col, delete, select
+from sqlmodel import col, delete, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.ingestion.grade import FAILING
@@ -234,6 +235,36 @@ async def chunk(
             excluded[id_] = failing
         await session.commit()
     return ChunkReport(chunks=made, excluded=excluded)
+
+
+async def reindex(
+    session: AsyncSession,
+    document_id: str | None = None,
+    *,
+    configurations: FullTextConfigurations,
+) -> int:
+    """
+    Index the chunks of one document, or of every document, for full-text
+    search again under `configurations`, and commit. Returns how many.
+
+    Nothing else changes: the chunks keep their ids, text and embeddings.
+    This is how one corpus is compared under two configurations without
+    embedding it again (ADR 4).
+    """
+    statement = select(Chunk.id, Chunk.text).order_by(col(Chunk.id))
+    if document_id is not None:
+        pages = select(Page.id).where(Page.document_id == document_id)
+        sheets = select(Sheet.id).where(Sheet.document_id == document_id)
+        statement = statement.where(col(Chunk.page_id).in_(pages) | col(Chunk.sheet_id).in_(sheets))
+    chunks = (await session.exec(statement)).all()
+    for chunk_id, text in chunks:
+        await session.exec(
+            update(Chunk)
+            .where(col(Chunk.id) == chunk_id)
+            .values(search_vector=search_vector(text, configurations))
+        )
+    await session.commit()
+    return len(chunks)
 
 
 async def _chunk_document(

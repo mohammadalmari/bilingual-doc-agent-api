@@ -32,9 +32,9 @@ whose text extracts badly out of the corpus (ADR 8).
 | `extract.py` | Stage one: a PDF into a document row and a row per page, each page graded |
 | `grade.py` | The extraction grade of a page: `grade_page`, a pure function |
 | `text.py` | Text as search sees it: `normalise`, `split_scripts`, `chunk_language`, `FullTextConfigurations`. Retrieval uses the same ones |
-| `chunk.py` | Stage two: each page's text into chunks, and each extracted table into one chunk, each tagged with its language and indexed for full-text search |
+| `chunk.py` | Stage two: each page's text into chunks, and each extracted table into one chunk, each tagged with its language and indexed for full-text search; `reindex`, the same chunks indexed again |
 | `embed.py` | Stage three: an embedding for each chunk that has none under the model in use |
-| `embedder.py` | The `Embedder` interface, the sentence-transformers one, `EmbedderDep` |
+| `embedder.py` | The `Embedder` interface, the sentence-transformers one, `EmbedderDep`; each model's query and passage prefixes, `with_prefix` |
 | `__main__.py` | The command: one sub-command per stage |
 
 There is no `router.py` or `service.py`: the stages are the service, and
@@ -139,8 +139,16 @@ port-2021: excluded from the corpus (page 2 unexpected script, page 3 reversed, 
 `chunk` indexes under the full-text configurations the settings name
 (`FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC`, `arabic` by default, and
 `FASTAPI_FULL_TEXT_CONFIGURATION_ENGLISH`, `english`). After changing
-either, run `chunk` and `embed` again: until then questions are parsed one
-way and chunks were indexed another.
+either, run `index`: until then questions are parsed one way and chunks
+were indexed another. `index` parses the stored chunks again under the
+configured configurations and changes nothing else, so their ids and
+embeddings stay; it takes `--document ID` too and says how many chunks it
+indexed and under what (`902 chunks indexed under simple (Arabic) and
+english (other words)`). Running `chunk` instead would also work, at the
+cost of every embedding. **`index` changes what the app searches**: after
+indexing under other configurations for a comparison, run it again under
+the configured ones, or the app parses questions one way and finds chunks
+indexed another, with no error to say so.
 
 What running a stage again does (`ingest` runs all three for its
 documents, so the same holds for it):
@@ -149,10 +157,17 @@ documents, so the same holds for it):
 | ----- | ----- | ---------------- |
 | `extract` | The PDF | Keeps the document's id, replaces its pages. The chunks and embeddings of the old pages go with them, and so do the document's cached summaries ([agent](agent.md#the-summary-cache)) |
 | `chunk` | The stored pages | Replaces the chunks. Their embeddings go with them. The PDF is not read |
+| `index` | The stored chunks | Replaces each chunk's full-text search vector. Chunks and embeddings are not touched |
 | `embed` | The stored chunks | Embeds only chunks with no embedding under the configured model. Pages and chunks are not touched |
 
-So a changed chunk size costs `chunk` and `embed`, and a second embedding
-model costs `embed` alone.
+So a changed chunk size costs `chunk` and `embed`, a second embedding
+model costs `embed` alone, and other full-text configurations `index`
+alone:
+
+```bash
+FASTAPI_EMBEDDING_MODEL=intfloat/multilingual-e5-large uv run python -m app.ingestion embed
+FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC=simple uv run python -m app.ingestion index
+```
 
 ## The tables
 
@@ -231,10 +246,13 @@ Indexes:
   and `extracted_table (name)`, unique.
 - `chunk (search_vector)` with GIN: the full-text search of
   [retrieval](retrieval.md).
-- `embedding (vector)` with HNSW and cosine distance, **only for rows
-  where `model = 'BAAI/bge-m3'`**: the nearest-neighbour search of
+- `embedding (vector)` with HNSW and cosine distance, one **for the rows
+  where `model = 'BAAI/bge-m3'`** and one **for those where `model =
+  'intfloat/multilingual-e5-large'`**: the nearest-neighbour search of
   retrieval. One index per model, because vectors of two models must not
-  be neighbours in one graph (ADR 4).
+  be neighbours in one graph (ADR 4), and both models have one so that
+  neither is searched exactly while the other is searched approximately.
+  On the first ten documents (902 chunks) Postgres scans for both anyway.
 
 A spreadsheet's `document` row has kind `spreadsheet` and no pages: its
 text is in its sheets' tables.
@@ -318,6 +336,16 @@ pages are stored with their grades, so what failed can be looked up, but
 - **Chunks and questions are normalised and split by the same functions**,
   `normalise` and `split_scripts` in `text.py`. A change to either means
   running `chunk` again.
+- **A model trained with prefixes is given them, by kind.**
+  multilingual-e5 expects `query: ` before a question and `passage: `
+  before a chunk, and retrieves worse without them; BGE-M3 takes none.
+  `Embedder.embed` takes `kind` (`query` or `passage`), the embed stage
+  passes `passage` and retrieval `query`, and `PREFIXES` in `embedder.py`
+  holds each model's, by its exact name. A model not there gets none: the
+  other sizes of e5 are not 1024-dimensional, and its `-instruct` variant
+  prefixes a question with an instruction instead. A prefix changes every
+  vector, so a change to one means deleting that model's embeddings and
+  running `embed` again.
 - **The app never downloads the embedding model, and loads it by folder,
   not by name.** The app builds its embedder with `download=False`; only
   the command may fetch weights. A first question would otherwise start a
@@ -480,9 +508,9 @@ pages are stored with their grades, so what failed can be looked up, but
 - **The migration that added the grade graded stored pages from their
   text alone**, with no PDF at hand: a scanned page stored before it is
   `empty`. Re-extract a document to grade it fully.
-- **Only the BGE-M3 embeddings have an index.** A search under any other
-  model reads every embedding of that model. A second model needs its own
-  partial index, in a migration.
+- **Only the BGE-M3 and multilingual-e5-large embeddings have an
+  index.** A search under any other model reads every embedding of that
+  model. A third model needs its own partial index, in a migration.
 - **A PDF with no text layer grades as scanned** when its pages are
   pictures; one with pages that have neither text nor pictures is empty,
   passes, and has no chunks.
@@ -522,7 +550,14 @@ Each script wrote its files and says what is on which page.
   boundary on offer), never the offsets themselves.
 - `test_command.py` runs `main()` with the arguments a person would type,
   the report of an excluded document included, and checks that `chunk`
-  uses the configurations the settings name.
+  uses the configurations the settings name, and that `index` parses the
+  chunks again under others, one document or all, keeping the chunks and
+  their embeddings.
+- `test_embedder.py`, unit tests of the prefixes: e5's for a question and
+  a chunk, in Arabic and English, none for BGE-M3 or a model not in the
+  table, and the sentence-transformers embedder giving the model the
+  prefixed texts. `test_stages.py` checks the embed stage embeds chunks as
+  passages, and `tests/retrieval/` that a question is embedded as a query.
 - `test_manifest.py`, unit tests of the manifest (each field it must have,
   each value it refuses) and the sources list, and a check that the
   committed `SOURCES.md` is the one the committed manifest generates.
@@ -534,4 +569,5 @@ Each script wrote its files and says what is on which page.
   its tables, chunks and embeddings.
 
 The embedding model is replaced by a deterministic one
-(`HashingEmbedder` in `tests/helpers.py`). No test loads the real model.
+(`HashingEmbedder` in `tests/helpers.py`), which records the kind of
+each call. No test loads the real model.

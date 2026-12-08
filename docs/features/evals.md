@@ -34,6 +34,7 @@
 uv run python -m app.evals run
 uv run python -m app.evals run --chat-model claude-sonnet-5-5 --item ar-wdr-2026-1
 uv run python -m app.evals run --agent-mode router
+uv run python -m app.evals run --answer-only
 ```
 
 It needs what the app needs to answer (the database with the corpus
@@ -44,6 +45,14 @@ key) and `ANTHROPIC_API_KEY` for the judge. `--embedding-model`,
 records each; `--k` sets how many of retrieval's passages count for
 retrieval recall (8 by default, as many as answering uses); `--item`, which
 may be repeated, runs only those items; `--output` names the file.
+`--answer-only` asks without the agent, for a model that is to answer and
+not to call tools: see below. It cannot be given with `--agent-mode`.
+Which chat model provider is used is `FASTAPI_CHAT_MODEL_PROVIDER`'s, so a
+local model is run as
+
+```bash
+FASTAPI_CHAT_MODEL_PROVIDER=ollama FASTAPI_CHAT_MODEL=gemma4:e4b uv run python -m app.evals run --answer-only
+```
 
 It prints a table of the items and the summary, and writes the run file.
 It ends with status 1 before anything is asked when the dataset does not
@@ -93,10 +102,160 @@ Per item, in the run file, and as means in its summary:
 | Citation recall | Expected sources with at least one place cited, over expected sources |
 | Citation precision | Cited places among any expected source's places, over places cited; none when nothing was cited |
 | Support check | The judge, for each cited sentence and passage pair: supported 1, not 0; the mean |
-| Retrieval recall at k | Citation recall, of the places of `retrieve`'s top k passages |
+| Retrieval recall at k | Citation recall, of the places of `retrieve`'s top k passages; in the summary also over each slice apart: Arabic, English and cross-language items |
 | Refusal accuracy | Refused when it should be, answered when it should be |
 | Latency | Seconds from the question to the answer's last event; p50 and p95 |
 | Cost | The answer's input and output tokens, priced from `evals/prices.toml` |
+
+## Answer-only runs
+
+**`--answer-only` leaves the agent out.** The question is searched as it
+is asked, retrieval's passages go to the answering step under their
+handles, and the chat model is asked for the answer and nothing else: no
+tool is offered, no route asked for, no table queried. A follow-up is
+still rewritten into a standalone question first, by the same model. It
+is how ALLaM and Jais are scored: they are not the agent's model (the
+spec), and their tool calling is not to be relied on. The run file says
+`answer_only: true` and has no `agent_mode`.
+
+A table passage reaches the model as its description, since nothing
+queries it, so a question only a table's figures answer is harder here
+than through the router.
+
+## The embedding and local-model comparison (provisional)
+
+**Provisional: run on all 24 items of the current dataset, not on the
+tuning set**, which does not exist yet (ticket 23 splits the dataset). The
+maintainer chose to build the comparison now and run it again on the
+tuning set once it exists. Measured on 2026-12-08 on an Apple-silicon Mac
+(the embedding model and re-ranker on MPS, Ollama 0.40.21 for the local
+models), with the judge as above. The run files are under
+`data/evals/runs/t21-*.json` on that machine, which is not committed.
+
+The models compared:
+
+| Model | What was run |
+| ----- | ------------ |
+| `BAAI/bge-m3` | The default embedding model |
+| `intfloat/multilingual-e5-large` | 2.2 GB of safetensors; embedded by the `embed` stage alone over the same 902 chunks (count, ids and text unchanged), with its `query: ` and `passage: ` prefixes ([ingestion](ingestion.md#rules-that-are-easy-to-break)) |
+| `gemma4:e4b` | The local model, in router mode and answer-only |
+| ALLaM | `hf.co/bartowski/ALLaM-AI_ALLaM-7B-Instruct-preview-GGUF:Q4_K_M`, 4,263,194,400 bytes, a community GGUF of `ALLaM-AI/ALLaM-7B-Instruct-preview`; answer-only |
+| Jais | `hf.co/mradermacher/jais-adapted-7b-chat-GGUF:Q4_K_M`, 4,263,157,440 bytes, a community GGUF of `inception42/jais-adapted-7b-chat`; answer-only |
+
+### Retrieval
+
+Retrieval recall at 8, end to end (both legs, fused, re-ranked), with
+`gemma4:e4b` in router mode answering:
+
+| Run | Arabic (5) | English (5) | Cross-language (4) |
+| --- | ---------- | ----------- | ------------------ |
+| BGE-M3, `arabic` | 1.00 | 1.00 | 1.00 |
+| multilingual-e5, `arabic` | 1.00 | 1.00 | 1.00 |
+| BGE-M3, `simple` for Arabic words | 1.00 | 1.00 | 1.00 |
+
+In all three the expected page is the first passage for every one of the
+14 items scored. **The end-to-end numbers cannot tell the options apart
+on this dataset**, so each leg was also measured alone, with a one-off
+script outside the repo: each item's question through retrieval's own
+vector query (`_NEAREST`, 30 rows) or full-text query (`_MATCHING`), and
+the rank of the first chunk on an expected page. Mean reciprocal rank,
+and the share of items with the expected page first:
+
+| Vector leg alone | Arabic (5) | English (5) | Cross-language (4) |
+| ---------------- | ---------- | ----------- | ------------------ |
+| BGE-M3 | 1.00, 5 of 5 first | 0.75, 3 of 5 first (ranks 1, 4, 1, 2, 1) | 0.88, 3 of 4 first |
+| multilingual-e5 | 0.62, 2 of 5 first (ranks 1, 3, 1, 2, 4) | 0.72, 3 of 5 first (one at rank 12) | 1.00, 4 of 4 first |
+
+| Full-text leg alone, Arabic items | Ranks | Mean reciprocal rank |
+| --------------------------------- | ----- | -------------------- |
+| `arabic` | 1, 1, 1, 1, 2 | 0.90 |
+| `simple` | 1, 1, 1, 1, 2 | 0.90 |
+
+### Answering
+
+Answer correctness overall, then over the answerable items of each slice
+(Arabic and English include their follow-ups); the other scores as the
+summary gives them. All with BGE-M3 and `arabic`.
+
+| Model | Correctness (Arabic, English, cross-language) | Citation recall | Precision | Support | Refusal accuracy (refusal items refused, answerable refused) | Latency p50 / p95 | Errors |
+| ----- | --------------------------------------------- | --------------- | --------- | ------- | ------------------------------------------------------------- | ----------------- | ------ |
+| `gemma4:e4b`, router | 0.71 (0.79, 0.75, 0.50) | 0.95 | 0.96 | 0.89 | 0.96 (5 of 5, 1) | 6.0 / 8.2 s | 0 |
+| `gemma4:e4b`, answer-only | 0.82 (0.79, 1.00, 0.50) | 1.00 | 0.94 | 0.89 | 1.00 (5 of 5, 0) | 3.8 / 7.6 s | 0 |
+| ALLaM, answer-only | 0.53 (0.57, 0.56, 0.38) | 0.68 | 0.71 | 0.47 | 0.75 (1 of 5, 2) | 12.1 / 19.4 s | 0 |
+| Jais, answer-only | 0.13 (0.07, 0.12, 0.25) | 0.37 | 0.29 | 0.30 | 0.54 (2 of 5, 5) | 17.2 / 399.5 s | 3 |
+
+Jais's three errors are its own: each answer ran on to the output limit
+(16,000 tokens) and was cut off (`StoppedShortError`), which is also its
+p95. They score 0, as a failed answer does. Several of its answers repeat
+a title over and over. ALLaM answered four of the five questions the
+documents do not answer, with citations.
+
+**The noise is about ten points.** The `simple` run changes only how
+Arabic words are indexed, and gave the same passages to every English
+item, yet English correctness moved from 0.75 to 0.88 and the overall
+mean from 0.71 to 0.82: `gemma4:e4b` words its answers differently on
+each run and the judge's verdict follows. Differences under about 0.1
+here are not findings.
+
+### The defaults chosen
+
+- **The embedding model stays BGE-M3.** End to end the two tie. Alone,
+  BGE-M3's vector leg leads in Arabic (the expected page first for 5 of
+  5 items against 2 of 5), ties in English (3 of 5 first for both; e5
+  ranked one item's page 12th, BGE-M3 none below 4th), and trails on the
+  cross-language items (3 of 4 first against 4 of 4). Changing would cost
+  a second set of embeddings for no measured gain.
+- **The Arabic full-text configuration stays `arabic`.** `simple` ranked
+  the same pages the same way on every Arabic item, so nothing measured
+  favours either; `arabic` stems, which is what lets "dinar" find
+  "dinars" ([retrieval](retrieval.md)), and is the spec's choice.
+- **The local model stays `gemma4:e4b`, in router mode by default.**
+  ALLaM and Jais, answering alone, score well below it answering alone:
+  0.53 and 0.13 against 0.82 for correctness, and both fail refusals that
+  `gemma4:e4b` gets right. `gemma4:e4b` answer-only scored above its
+  router run, but by about the noise, and answer-only cannot query a
+  table, which the router can: the default stays the router
+  ([agent](agent.md#key-decisions)).
+
+### Limits of this comparison
+
+- **The dataset is easy and small**: 14 items with retrieval scored, 19
+  answerable. One item moves a slice by 0.2 to 0.25.
+- **ALLaM and Jais are run with a 16,384-token window**
+  (`LOCAL_CONTEXT_TOKENS`) though both report a 4,096-token trained
+  context. ALLaM's largest prompt, all its calls for one item together,
+  was 4,044 tokens; Jais's reached 7,588 with its retries. Beyond 4,096
+  they work outside what they were trained on.
+- **These are community quantisations (Q4_K_M) with the chat templates
+  their builders put in the GGUF.** Jais's repeated text suggests its
+  template does not fit the system and user messages answering sends. A
+  full-precision build, or a template written for it, might score higher;
+  that was not tried.
+- **The vector-leg and full-text-leg ranks come from a one-off script**,
+  not from the harness, which measures retrieval only end to end.
+
+To run it again, on the tuning set once it exists. These commands give
+the end-to-end tables only. On this dataset those could not tell the
+options apart, and the decisions rested on the per-leg ranks, which the
+harness does not measure, and the script that measured them is not in
+the repo.
+Re-measuring them needs it written again (each question through
+`_NEAREST` with the question embedded as a query, and through
+`_MATCHING` under each configuration, then the rank of the first chunk
+on an expected page), or the harness taught to report them.
+
+```bash
+FASTAPI_EMBEDDING_MODEL=intfloat/multilingual-e5-large uv run python -m app.ingestion embed
+L="FASTAPI_CHAT_MODEL_PROVIDER=ollama FASTAPI_CHAT_MODEL=gemma4:e4b"
+env $L uv run python -m app.evals run --agent-mode router
+env $L uv run python -m app.evals run --agent-mode router --embedding-model intfloat/multilingual-e5-large
+FASTAPI_FULL_TEXT_CONFIGURATION_ARABIC=simple uv run python -m app.ingestion index
+env $L uv run python -m app.evals run --agent-mode router --full-text-arabic simple
+uv run python -m app.ingestion index   # back to the configured configurations
+env $L uv run python -m app.evals run --answer-only
+FASTAPI_CHAT_MODEL_PROVIDER=ollama FASTAPI_CHAT_MODEL=hf.co/bartowski/ALLaM-AI_ALLaM-7B-Instruct-preview-GGUF:Q4_K_M uv run python -m app.evals run --answer-only
+FASTAPI_CHAT_MODEL_PROVIDER=ollama FASTAPI_CHAT_MODEL=hf.co/mradermacher/jais-adapted-7b-chat-GGUF:Q4_K_M uv run python -m app.evals run --answer-only
+```
 
 ## The gate
 
@@ -269,6 +428,12 @@ posting the comment are ticket 14's.
   retrieval call failing while the answer is still scored, and a
   follow-up item asked after its previous question and scored alone, and
   one whose previous question fails, an error with its time counted.
+- `test_command.py` also runs `--answer-only`: the model asked for the
+  answer alone, a question a table answers asked with no route, a
+  follow-up rewritten first, a model that fails, and the flag refused
+  beside `--agent-mode`.
+- `test_report.py`: unit tests of the summary's retrieval recall by
+  slice.
 - `test_dataset.py`: the committed dataset loads and covers both
   languages, cross-language and refusal items, 15 to 20 of them, and four
   to eight follow-ups in both languages; a dataset that does not check
