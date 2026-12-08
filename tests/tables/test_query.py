@@ -42,6 +42,8 @@ TABLES = {"spending", "cities"}
             "SELECT region, rank() OVER (ORDER BY customers DESC) FROM spending", id="window"
         ),
         pytest.param("SELECT column_1 FROM cities WHERE column_1 = 'الزرقاء';", id="arabic"),
+        pytest.param("SELECT region FROM spending WHERE region LIKE '%th%'", id="a-pattern"),
+        pytest.param("SELECT region FROM spending WHERE customers % 1000 = 300", id="modulo"),
     ],
 )
 def test_one_select_over_one_extracted_table_passes(statement: str) -> None:
@@ -83,6 +85,16 @@ def test_one_select_over_one_extracted_table_passes(statement: str) -> None:
         pytest.param("SELECT region AS _source_row FROM spending", id="the-row-tag"),
         pytest.param("SELEC region FROM spending", id="not-sql"),
         pytest.param("", id="empty"),
+        # A `%` changes nothing the check decides.
+        pytest.param("DELETE FROM spending WHERE region LIKE '%th%'", id="delete-with-a-percent"),
+        pytest.param(
+            "SELECT * FROM spending WHERE region LIKE '%th%'; DELETE FROM spending",
+            id="two-statements-with-a-percent",
+        ),
+        pytest.param(
+            "SELECT id FROM document WHERE title_en LIKE '%Report%'",
+            id="outside-the-schema-with-a-percent",
+        ),
     ],
 )
 def test_a_statement_that_is_not_one_select_over_one_extracted_table_is_refused(
@@ -144,6 +156,52 @@ async def test_rows_of_the_table_come_back_with_their_source_rows(
     assert result.rows == [["North"], ["South"], ["West"]]
     assert result.source_rows == [4, 5, 8]
     assert (result.first_row, result.last_row) == (4, 8)
+
+
+@pytest.mark.parametrize(
+    ("statement", "rows", "source_rows"),
+    [
+        pytest.param(
+            "SELECT region FROM example_regional_figures_2023_sheet_1 "
+            "WHERE region LIKE '%th%' ORDER BY region",
+            [["North"], ["South"]],
+            [4, 5],
+            id="a-pattern",
+        ),
+        pytest.param(
+            "SELECT column_1 FROM example_regional_figures_2023_sheet_2 "
+            "WHERE column_1 LIKE '%زرق%'",
+            [["الزرقاء"]],
+            [3],
+            id="an-arabic-pattern",
+        ),
+        # What the driver would read as a placeholder, were it reading any.
+        pytest.param(
+            "SELECT region FROM example_regional_figures_2023_sheet_1 "
+            "WHERE region LIKE '%s%' ORDER BY region",
+            [["Coast"], ["East"], ["West"]],
+            [9, 6, 8],
+            id="a-placeholder-in-a-pattern",
+        ),
+        pytest.param(
+            "SELECT region FROM example_regional_figures_2023_sheet_1 WHERE customers % 1000 = 300",
+            [["West"]],
+            [8],
+            id="modulo",
+        ),
+    ],
+)
+async def test_a_statement_with_a_percent_sign_runs_like_any_other(
+    db: AsyncSession,
+    regional_figures: str,
+    statement: str,
+    rows: list[list[str]],
+    source_rows: list[int],
+) -> None:
+    result = await query_table(db, statement)
+
+    assert result.rows == rows
+    assert result.source_rows == source_rows
 
 
 async def test_a_computed_result_rests_on_the_whole_table(
