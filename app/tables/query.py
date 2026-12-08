@@ -339,12 +339,16 @@ async def query_table(
         await connection.execute(text(f"SET LOCAL ROLE {TABLE_READER_ROLE}"))
         await connection.execute(text(f"SET LOCAL statement_timeout = {int(timeout_milliseconds)}"))
         # Run as the driver's own SQL: SQLAlchemy would read a `:name` in
-        # the statement as a parameter. With none passed, psycopg reads no
-        # `%` as one either.
+        # the statement as a parameter. SQLAlchemy still hands psycopg an
+        # empty parameter list, and psycopg then reads every `%` as a
+        # placeholder (`LIKE '%a%'` fails); `no_parameters` passes none, so
+        # the statement reaches the server as it was checked.
         try:
             # The statement is the checked one, regenerated from its parse.
             wrapped = f"SELECT * FROM ({checked.sql}) AS result LIMIT {int(row_limit) + 1}"  # noqa: S608
-            result = await connection.exec_driver_sql(wrapped)
+            result = await connection.exec_driver_sql(
+                wrapped, execution_options={"no_parameters": True}
+            )
             names = list(result.keys())
             fetched = [list(row) for row in result.fetchall()]
         except DBAPIError as error:

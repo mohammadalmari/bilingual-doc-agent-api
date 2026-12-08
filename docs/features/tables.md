@@ -177,6 +177,12 @@ the rows returned alone. Its locator spans every row.
   4. *The row limit.* It is wrapped as
      `SELECT * FROM (...) AS result LIMIT 101`; 100 rows come back, and
      the result says when there were more.
+- **The statement reaches the driver with no parameters at all.** It is
+  run with `exec_driver_sql`, since SQLAlchemy would read a `:name` in it
+  as a bind parameter, and with `no_parameters`, since SQLAlchemy otherwise
+  hands psycopg an empty parameter list and psycopg then reads every `%`
+  as a placeholder: `LIKE '%China%'` and `customers % 10` would fail. Don't
+  pass parameters to that call, and don't escape `%` by hand.
 - **A refused or failed query is not an error.** The answer goes on from
   the passages as they were, and the reason goes to the log.
 - **`source_row` belongs to the table.** No header gets it as a name, and a

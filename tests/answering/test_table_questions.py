@@ -98,6 +98,27 @@ async def test_an_arabic_number_question_cites_the_arabic_sheet_and_its_row(
     assert "الزرقاء" in citation["snippet"]
 
 
+async def test_a_question_answered_by_a_pattern_match_cites_the_matching_row(
+    client: AsyncClient, regional_figures: str, chat_model: ScriptedChatModel
+) -> None:
+    chat_model.sql = (
+        "SELECT region, customers FROM example_regional_figures_2023_sheet_1 "
+        "WHERE region LIKE '%Wes%'"
+    )
+    chat_model.script = [Say("The West region has 21,300 customers.", citing=("21300",))]
+
+    events = await ask(client, "How many customers does the West region have?")
+
+    [citation] = named(events, "citation")
+    assert citation["locator"] == {
+        "type": "sheet",
+        "sheet": "Spending",
+        "first_row": 8,
+        "last_row": 8,
+    }
+    assert "21300" in citation["snippet"]
+
+
 # --- the cited rows ---
 
 
