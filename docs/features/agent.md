@@ -137,8 +137,9 @@ The summary is then the answer, written as the graph's last step
 (`app/agent/summary.py`):
 
 1. **The document.** The name is searched, a `searching` status. The
-   document of the best passage at the re-ranker threshold is the one
-   summarised; with none at the threshold the answer is a refusal and no
+   document of the best passage at the document-name threshold
+   (`FASTAPI_DOCUMENT_NAME_THRESHOLDS`, 0.5 for `bge-reranker-v2-m3`) is
+   the one summarised; with none at it the answer is a refusal and no
    model is asked. A document of more than 40 runs of pages
    (`MAX_SUMMARY_RUNS`) is refused too, unread.
 2. **The cache.** A summary of that document by this chat model in this
@@ -213,9 +214,10 @@ dev`, the manifest's documents ingested (2026-12-08):
   المهاجرين واللاجئين." summarised the Arabic edition,
   `wb-wdr-2023-overview-ar`, in Arabic: 10 sentences cited to 18 pages,
   in 3 min 51 s.
-- "Summarise the annual report of the Lunar Mining Corporation." was
-  **not** refused: a passage of the World Development Report 2026 passed
-  the threshold, and that report was summarised. See the limits below.
+- "Summarise the annual report of the Lunar Mining Corporation." and
+  "لخّص التقرير السنوي لشركة التعدين القمرية." are refused after their
+  search, with no model asked. With the question threshold in their place
+  the English one summarised the World Development Report 2026 instead.
 
 ## A follow-up
 
@@ -345,6 +347,24 @@ judges. The call's tokens count in `final.usage`.
   runs of 12,000 characters it was 12. A run's size is what fits the local
   model's 16,384-token context with the instructions and the reply, in
   Arabic too.
+- **A document is found by a threshold of its own, not a question's**
+  (the maintainer's decision). The question threshold, 0.005, is set low
+  so that answerable questions get through, and a name that matches no
+  document passed it: "the annual report of the Lunar Mining Corporation"
+  scored 0.005 against the World Development Report 2026, and that report
+  was summarised in its place. Re-ranker scores of 11 names against the
+  corpus with `bge-reranker-v2-m3` (2026-12-08):
+
+  | Names | Best passage's score |
+  | --- | --- |
+  | A document's own name, English or Arabic ("the World Development Report 2026", "تقرير التنمية في العالم 2023", "Example Water Authority Annual Report 2023") | 0.71 to 1.00 |
+  | A name matching no document, English or Arabic ("the Mars colonisation plan 2090", "التقرير السنوي لشركة التعدين القمرية") | 0.001 to 0.006 |
+
+  0.5 sits between the two, per re-ranker model as the question
+  thresholds are (`FASTAPI_DOCUMENT_NAME_THRESHOLDS`). Rejected: asking
+  the model whether the document found is the one named, one more call
+  for every summary; and a constant in the code, which would hold for one
+  re-ranker's scale only.
 - **The notes are shown under the passage handles they cite**, not under
   handles of their own. The summary then cites the document's own
   handles, so a citation is made only from a handle that was shown and
@@ -397,13 +417,10 @@ judges. The call's tokens count in `final.usage`.
   gets an ordinary answer.
 - **With the router there is no summary either**, for the same reason; a
   summary request gets an ordinary cited answer.
-- **A name that matches no document can still find one.** The document is
-  the best passage's at the re-ranker threshold, and the threshold was
-  tuned for questions, not names: "the annual report of the Lunar Mining
-  Corporation" summarised the World Development Report 2026. The summary
-  names its document in its citations, but it is not refused as a
-  question about Mars is. Left for the maintainer: a check of the found
-  document's title against the name, or a threshold of its own.
+- **The document-name threshold was measured, not tuned**: on 11 names
+  against the corpus, not on the tuning set, and the eval dataset has no
+  summary items. A real document named in words far from its text (a
+  nickname, an acronym) may score under 0.5 and be refused.
 - **A first summary is slow and costs a call per run.** The 41-page
   overview above took 2 min 46 s and 96,884 tokens with the hosted model;
   with the local model it has not been run. Kept summaries cost only the
@@ -516,7 +533,9 @@ scripts:
   with no model call; a summary citing only a handle it was not shown,
   retried then refused and not kept; a note citing a handle of another
   run, not shown under it; notes cut off at the output limit, an error;
-  a document longer than a summary may read, refused unread;
+  a document longer than a summary may read, refused unread; a name
+  matching no document, in English and Arabic, refused though a passage
+  passes the question threshold;
   a summary kept for one chat model not served for another;
   re-ingesting a PDF and a spreadsheet clears their summaries; a kept
   summary whose chunks are gone, not served.

@@ -218,6 +218,9 @@ class Tools:
     embedder: Embedder
     reranker: Reranker
     threshold: float
+    # What a passage must score for its document to be the one a summary
+    # request named (`summarize_document`).
+    name_threshold: float
     configurations: FullTextConfigurations
     found: Found
 

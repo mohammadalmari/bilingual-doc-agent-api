@@ -162,6 +162,10 @@ the re-ranker it is set to use, so a change of `FASTAPI_RERANKER_MODEL`
 comes with an entry here. Setting the variable replaces the whole default
 map.
 
+A summary's document is found against a second, higher map of the same
+shape, `FASTAPI_DOCUMENT_NAME_THRESHOLDS`, with the same rule at startup
+([agent](agent.md#a-summary)).
+
 ## Rules that are easy to break
 
 - **A handle the model was not shown is stripped**, not trusted: the model

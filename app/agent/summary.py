@@ -3,8 +3,9 @@
 its page, as the events of the stream contract.
 
 1. **The document.** What the person called it is searched (a `searching`
-   status); the document of the best passage at the re-ranker threshold is
-   the one summarised. None at the threshold is a refusal, and no model is
+   status); the document of the best passage at the document-name
+   threshold (`FASTAPI_DOCUMENT_NAME_THRESHOLDS`, higher than a question's)
+   is the one summarised. None at it is a refusal, and no model is
    asked.
 2. **The cache.** A summary of that document already written by this chat
    model in this language is sent as it was, without asking the model.
@@ -107,12 +108,16 @@ class _ModelNotes(BaseModel):
 
 
 async def _find(tools: Tools, named: str) -> str | None:
-    """The document of the best passage the name finds at the threshold, if any."""
+    """
+    The document of the best passage the name finds at the name threshold,
+    if any. Not the question threshold: tuned to let questions through, it
+    lets through a name that matches no document.
+    """
     passages = await retrieve(
         tools.session, tools.embedder, tools.reranker, named, configurations=tools.configurations
     )
     return next(
-        (passage.document_id for passage in passages if passage.score >= tools.threshold), None
+        (passage.document_id for passage in passages if passage.score >= tools.name_threshold), None
     )
 
 

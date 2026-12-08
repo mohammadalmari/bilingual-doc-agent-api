@@ -12,6 +12,7 @@ it was not shown is the attack here. The cache is checked from the
 outside: whether the model is asked again, and what is in the database.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -298,6 +299,55 @@ async def test_a_document_nothing_matches_is_refused_without_reading_or_writing(
 
     assert final["refusal"] is True
     assert final["answer"] == ENGLISH_REFUSAL
+    assert (chat_model.notes_asked, chat_model.prompts) == ([], [])
+    assert await summaries(db) == 0
+
+
+class FaintReranker:
+    """
+    Scores every passage 0.01: above the question threshold (0.005), as
+    "the annual report of the Lunar Mining Corporation" scored against an
+    unrelated report, but far under what a document's own name scores.
+    """
+
+    async def score(self, question: str, texts: Sequence[str]) -> list[float]:
+        return [0.01] * len(texts)
+
+
+@pytest.mark.parametrize(
+    ("question", "name", "refused"),
+    [
+        (
+            "Summarise the annual report of the Lunar Mining Corporation.",
+            "the annual report of the Lunar Mining Corporation",
+            ENGLISH_REFUSAL,
+        ),
+        (
+            "لخّص التقرير السنوي لشركة التعدين القمرية.",
+            "التقرير السنوي لشركة التعدين القمرية",
+            "لا تحتوي الوثائق على إجابة عن هذا السؤال.",
+        ),
+    ],
+)
+async def test_a_name_that_matches_no_document_is_refused_though_it_passes_the_question_threshold(
+    app: FastAPI,
+    client: AsyncClient,
+    english_report: str,
+    chat_model: ScriptedChatModel,
+    db: AsyncSession,
+    question: str,
+    name: str,
+    refused: str,
+) -> None:
+    app.dependency_overrides[get_reranker] = FaintReranker
+    summarise(chat_model, name)
+    chat_model.summary_notes = [PIPELINE_NOTE]
+    chat_model.script = [SUMMARY[0]]
+
+    final = final_of(await ask(client, question))
+
+    assert final["refusal"] is True
+    assert final["answer"] == refused
     assert (chat_model.notes_asked, chat_model.prompts) == ([], [])
     assert await summaries(db) == 0
 

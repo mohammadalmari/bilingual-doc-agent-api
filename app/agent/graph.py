@@ -404,6 +404,7 @@ async def answer_question(
     reranker: Reranker,
     chat_model: BaseChatModel,
     threshold: float,
+    name_threshold: float,
     configurations: FullTextConfigurations,
     mode: AgentMode,
     history: Sequence[PastTurn] = (),
@@ -413,7 +414,9 @@ async def answer_question(
     Answer one question from the corpus, as events of the stream contract.
 
     `threshold` is the re-ranker score at least one passage must reach for
-    the answer model to be asked at all. `configurations` are the full-text
+    the answer model to be asked at all; `name_threshold` the score one
+    must reach for its document to be the one a summary request named.
+    `configurations` are the full-text
     configurations the settings name; `mode` how the agent uses its tools.
 
     `history` is the conversation's earlier turns, oldest first, when the
@@ -435,6 +438,7 @@ async def answer_question(
         embedder=embedder,
         reranker=reranker,
         threshold=threshold,
+        name_threshold=name_threshold,
         configurations=configurations,
         found=found,
     )
