@@ -6,6 +6,12 @@ run's models, settings and agent mode, and scored from the events it gives
 back. Retrieval recall at k comes from the retrieval function that
 answering calls, asked the same question on its own.
 
+A follow-up item's previous question is asked first, unscored; the
+follow-up is then asked with that turn as its conversation, as the API asks
+one. Its retrieval recall is not scored: the follow-up as written is not
+what is searched, and the standalone question it is rewritten into is the
+agent's.
+
 Items run one after another, so that one item's latency is not another's
 wait.
 """
@@ -19,6 +25,7 @@ from langchain_core.language_models import BaseChatModel
 from sqlalchemy import text
 
 from app.agent.graph import answer_question
+from app.agent.rewrite import PastTurn
 from app.answering.events import Citation, ErrorEvent, FinalEvent, PageLocator, StatusEvent
 from app.answering.service import snippet
 from app.core.database import SessionFactory
@@ -157,14 +164,32 @@ async def _support(run: Run, final: FinalEvent) -> float | None:
 
 
 async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool, float]:
-    """The answer's last event, whether the chat model was asked, and the seconds taken."""
-    # With free tool choice the model is asked before anything else.
-    asked_model = run.mode == "tools"
+    """
+    The answer's last event, whether the chat model was asked, and the
+    seconds taken. For a follow-up, those of the follow-up alone.
+    """
+    history: list[PastTurn] = []
+    if item.previous is not None:
+        before, asked, elapsed = await _answer(run, item.previous, [])
+        if isinstance(before, ErrorEvent):
+            # The time and the model's calls it took are the item's.
+            failed = ErrorEvent(message=f"the previous question failed: {before.message}")
+            return failed, asked, elapsed
+        history = [PastTurn(question=item.previous, answer=before.answer)]
+    return await _answer(run, item.question, history)
+
+
+async def _answer(
+    run: Run, question: str, history: list[PastTurn]
+) -> tuple[FinalEvent | ErrorEvent, bool, float]:
+    # With free tool choice the model is asked before anything else, and a
+    # follow-up is rewritten by it first.
+    asked_model = run.mode == "tools" or bool(history)
     last: FinalEvent | ErrorEvent | None = None
     started = time.perf_counter()
     async with run.sessions() as session:
         async for event in answer_question(
-            item.question,
+            question,
             session=session,
             embedder=run.embedder,
             reranker=run.reranker,
@@ -172,6 +197,7 @@ async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool,
             threshold=run.threshold,
             configurations=run.configurations,
             mode=run.mode,
+            history=history,
         ):
             # Writing a table's query is a call of the model too.
             if isinstance(event, StatusEvent) and event.step in ("querying", "answering"):
@@ -182,6 +208,16 @@ async def _ask(run: Run, item: EvalItem) -> tuple[FinalEvent | ErrorEvent, bool,
     if last is None:
         raise RuntimeError("The answering function ended without a final or an error event")
     return last, asked_model, elapsed
+
+
+def _as_asked(item: EvalItem) -> str:
+    """
+    The question as the judge reads it: a follow-up after the question it
+    follows, without which "And what did Jordan do?" has no subject.
+    """
+    if item.previous is None:
+        return item.question
+    return f"{item.previous}\n\nThen, as a follow-up: {item.question}"
 
 
 async def _retrieved(run: Run, item: EvalItem) -> list[Place]:
@@ -219,7 +255,8 @@ async def score_item(run: Run, item: EvalItem) -> ItemResult:
     # the re-ranker, which is then not counted in the answer's latency.
     retrieved: list[Place] | None = None
     try:
-        retrieved = await _retrieved(run, item)
+        if not item.follow_up:
+            retrieved = await _retrieved(run, item)
     except Exception as failure:
         logger.exception("Retrieval for eval item %s failed", item.id)
         problems.append(f"retrieval failed: {failure}")
@@ -264,7 +301,7 @@ async def score_item(run: Run, item: EvalItem) -> ItemResult:
         support: float | None = None
         try:
             judgement = await run.judge.correctness(
-                item.question, item.expected_answer, final.answer
+                _as_asked(item), item.expected_answer, final.answer
             )
             correctness, correctness_reason = judgement.score, judgement.reason
         except Exception as failure:
@@ -289,6 +326,7 @@ async def score_item(run: Run, item: EvalItem) -> ItemResult:
         language=item.language,
         type=item.type,
         cross_language=item.cross_language,
+        follow_up=item.follow_up,
         answer=final.answer if final is not None else "",
         refused=refused,
         error="; ".join(problems) or None,

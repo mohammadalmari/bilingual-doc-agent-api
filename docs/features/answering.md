@@ -59,6 +59,11 @@ so there is no `answering` step.
   streamed, as any `final` does. An answer has `refusal` false.
 - **`final.citations` holds each handle once**, while a `citation` event
   is sent each time a sentence uses a handle.
+- **`final.thread_id` names the conversation the answer was kept in.**
+  Sent with the next question, it makes that one a follow-up
+  ([conversations](conversations.md)). It is the only field the route
+  adds to what the agent gives; the eval harness, which keeps nothing,
+  gets `null`.
 - **An `error` message is safe to show.** It never carries the reason;
   that goes to the log, and the log does not carry the question: a
   database error is logged without its parameters
@@ -109,7 +114,10 @@ A **Refusal** comes from one of three places, checked in this order:
 The language is `question_language` in `refusal.py`: Arabic when the
 question has more Arabic words than words in any other script, English
 otherwise. It reads the question, not a model, because layer one must not
-call one.
+call one. A follow-up is answered in its own language as the person wrote
+it, not in that of the standalone question the agent rewrote it into
+(`follow_up_language` in `app/agent/rewrite.py`; see
+[agent](agent.md#a-follow-up)).
 
 The same language is named to the model at the end of the question
 ("Answer in Arabic."), so that an answer is in the language a refusal of

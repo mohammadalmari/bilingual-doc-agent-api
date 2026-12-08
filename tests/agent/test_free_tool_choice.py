@@ -26,7 +26,7 @@ from app.answering.service import snippet
 from app.ingestion.text import word_scripts
 from app.retrieval.reranker import get_reranker
 from tests.answering.conftest import Say, ScriptedChatModel, shown_passages
-from tests.helpers import SPENDING_TABLE, ask, named
+from tests.helpers import SPENDING_TABLE, OrderKeepingReranker, ask, named
 
 pytestmark = pytest.mark.anyio
 
@@ -147,6 +147,30 @@ async def test_a_question_about_the_documents_text_is_answered_without_a_table_q
     assert steps(events) == ["searching", "answering"]
     [citation] = named(events, "citation")
     assert citation["document_id"] == english_report
+
+
+async def test_a_follow_up_is_searched_and_judged_as_the_standalone_question_it_means(
+    app: FastAPI,
+    client: AsyncClient,
+    english_report: str,
+    chat_model: ScriptedChatModel,
+    reranker: OrderKeepingReranker,
+) -> None:
+    """The model is given the rewritten question; refusal layer one judges it, too."""
+    chat_model.script = [PIPELINE]
+    first = await ask(client, "How much pipeline was replaced?")
+    [answered] = named(first, "final")
+    app.dependency_overrides[get_reranker] = lambda: reranker
+    chat_model.rewrites = [
+        ("How much pipeline was replaced?", "What was the authority's revenue for the year?")
+    ]
+    chat_model.script = [REVENUE]
+
+    events = await ask(client, "And its revenue?", answered["thread_id"])
+
+    assert set(reranker.questions) == {"What was the authority's revenue for the year?"}
+    [citation] = named(events, "citation")
+    assert citation["locator"]["page"] == 5
 
 
 # --- narrowing a search ---

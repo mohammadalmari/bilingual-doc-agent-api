@@ -25,7 +25,8 @@ it runs, and hands what they found to the answering step.
 | ------ | ----- |
 | `graph.py` | `answer_question`; the graph of each mode and its steps; the round limit |
 | `tools.py` | The tools' schemas (`SearchDocuments`, `QueryTable`), running them, and `Found`: the passages found for one question under their passage handles |
-| `prompt.py` | The agent's instructions, and the router's question and schema |
+| `rewrite.py` | A follow-up rewritten into a standalone question, and the language it is answered in |
+| `prompt.py` | The agent's instructions, the router's question and schema, and the rewrite's |
 
 ## The two modes
 
@@ -59,6 +60,36 @@ answer. The steps are `searching`, `querying` when a table is queried, and
 Both end in the same answering step, `answer_from_passages`: handles,
 handle validation, the retry and both refusal layers are those of
 [answering](answering.md#refusal), whatever the mode.
+
+## A follow-up
+
+`answer_question` takes the conversation's earlier turns (`history`) when
+the question is a follow-up ([conversations](conversations.md)). Before
+either graph runs, the model is shown the latest turns, each question and
+the start of its answer (1,000 characters), and the follow-up, and writes
+the standalone question it means (`REWRITE_SCHEMA`): "And what did it
+cost?" after a question on the pipeline programme becomes "How much did
+the pipeline replacement programme cost?"; "وماذا عن البلدان المرتفعة
+الدخل؟" after the refugee-spending question becomes "كم ينفق المجتمع
+الدولي سنوياً في المتوسط على كل لاجئ تستضيفه البلدان المرتفعة الدخل؟".
+Both graphs then run on that question as on any other: it is what is
+searched, classified, queried and answered, and what refusal layer one
+judges. The call's tokens count in `final.usage`.
+
+- **The answer is in the follow-up's language, as the person wrote it**
+  (`follow_up_language`), not the standalone question's: asked to rewrite
+  "And in 2022?" in an Arabic conversation, a model can write the
+  question in Arabic. A follow-up with no words to read ("2022?") takes
+  the language of the question before it.
+- **A rewrite that is not a question** (empty, longer than a search may
+  be, not the schema's shape) leaves the follow-up as it was asked, which
+  is searched as it is. A rewrite cut off at the output limit is an
+  error, as everywhere else.
+- **No step is shown for the rewrite.** The stream contract has no step
+  name for it; the `searching` status comes once it is done.
+- **Every follow-up is rewritten**, one more model call, even one that
+  already stands alone: telling them apart would itself take a model.
+  The first question of a conversation is not.
 
 ## Rules that are easy to break
 
@@ -200,7 +231,10 @@ scripts:
   words but not to the question, refused at the threshold; the round
   limit; a reply with 50 tool calls, of which six run; a search cut short
   by the passage limit; tool calls that cannot run; a failing and a
-  cut-off tool choice.
+  cut-off tool choice; a follow-up searched and judged as the standalone
+  question it was rewritten into.
+- `test_follow_up_language.py`: unit tests of the language a follow-up is
+  answered in.
 - `test_found.py`: handles, the passage limit and the call limit of
   `Found`.
 - `test_fixed_router.py`: a question the router sends to the documents,

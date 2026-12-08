@@ -57,7 +57,7 @@ from app.answering.prompt import (
     build_retry,
     result_text,
 )
-from app.answering.refusal import refusal
+from app.answering.refusal import Language, refusal
 from app.retrieval.service import Passage, SheetLocation
 from app.tables.query import (
     CatalogueEntry,
@@ -373,6 +373,7 @@ async def answer_from_passages(
     *,
     threshold: float,
     usages: list[Usage | None],
+    language: Language,
 ) -> AsyncIterator[AnswerEvent]:
     """
     The answer from the passages found for the question, under their
@@ -381,7 +382,8 @@ async def answer_from_passages(
     refusal, without calling the model.
 
     `usages` holds what the calls before this one counted (the agent's);
-    this step adds its own, and the `final` reports the total.
+    this step adds its own, and the `final` reports the total. `language`
+    is the one the answer, or the refusal, is written in.
 
     Raises `StoppedShortError` for a reply cut off, and what the model
     raises.
@@ -389,11 +391,11 @@ async def answer_from_passages(
     if not any(passage.score >= threshold for passage in passages.values()):
         # Refusal layer one: nothing found is close enough to the question
         # to answer it from, so the answer model is not asked.
-        yield refusal(question, total_usage(usages))
+        yield refusal(language, total_usage(usages))
         return
 
     yield StatusEvent(step="answering")
-    messages = build_messages(question, passages)
+    messages = build_messages(question, passages, language)
     answer = _AnswerInProgress(passages)
     async for event in _ask_model(chat_model, messages, answer):
         yield event
@@ -410,7 +412,7 @@ async def answer_from_passages(
 
     if not answer.supported:
         # Refusal layer two, or a sentence still without a citation.
-        yield refusal(question, total_usage(usages))
+        yield refusal(language, total_usage(usages))
         return
     yield FinalEvent(
         refusal=False,

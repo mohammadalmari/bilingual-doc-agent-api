@@ -9,9 +9,10 @@ around four points from noise alone; pairing compares each question with
 itself. The gate fails when the paired drop in answer correctness or in
 citation recall is more than five points (0.05 of a 0 to 1 score).
 
-Tuning-set items never count: not in the verdict, the regressed questions
-or the metrics shown. A question in only one of the two runs was added to
-or removed from the dataset; it is reported and left out of the pairing.
+Tuning-set items and follow-ups (two-turn items) never count: not in the
+verdict, the regressed questions or the metrics shown. A question in only
+one of the two runs was added to or removed from the dataset; it is
+reported and left out of the pairing.
 """
 
 from collections.abc import Callable, Collection, Sequence
@@ -102,6 +103,12 @@ def _paired_drop(score: _Score, pairs: Sequence[tuple[ItemResult, ItemResult]]) 
     return PairedDrop(score.name, 100 * sum(differences) / len(differences), len(differences))
 
 
+def _gated(run: RunReport, tuning: Collection[str]) -> dict[str, ItemResult]:
+    # A follow-up's score depends on how its previous question was answered,
+    # so, like the tuning set, it is measured but never gated.
+    return {item.id: item for item in run.items if item.id not in tuning and not item.follow_up}
+
+
 def decide(
     baseline: RunReport | None,
     candidate: RunReport,
@@ -118,10 +125,8 @@ def decide(
     dataset) it passes and the comment says why, with the comparison shown
     for information.
     """
-    candidate_items = {item.id: item for item in candidate.items if item.id not in tuning}
-    baseline_items = (
-        {item.id: item for item in baseline.items if item.id not in tuning} if baseline else {}
-    )
+    candidate_items = _gated(candidate, tuning)
+    baseline_items = _gated(baseline, tuning) if baseline else {}
 
     pairs = [
         (baseline_items[id_], item)

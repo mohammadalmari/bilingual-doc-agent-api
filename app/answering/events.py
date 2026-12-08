@@ -6,6 +6,7 @@ events, so a change here is a change for both. Each class is the `data` of
 one server-sent event; its `event` attribute is the event's name.
 """
 
+import uuid
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, Field
@@ -112,6 +113,10 @@ class FinalEvent(BaseModel):
     citations: list[Citation]
     # None when the model reported no counts.
     usage: Usage | None
+    # The conversation this answer was kept in: sent with the next question,
+    # it makes that one a follow-up. None only where nothing is kept (the
+    # eval harness); the question endpoint always sets it.
+    thread_id: uuid.UUID | None = None
 
 
 class ErrorEvent(BaseModel):

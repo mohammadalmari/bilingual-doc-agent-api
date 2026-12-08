@@ -189,6 +189,22 @@ def test_a_tuning_set_item_missing_from_one_run_is_not_a_dataset_change() -> Non
     assert "Dataset changes" not in decision.comment
 
 
+# --- follow-ups ---
+
+
+def test_follow_up_items_never_affect_the_verdict() -> None:
+    follow_up = answerable("fu").model_copy(update={"follow_up": True})
+    baseline = run(*(answerable(f"q{n}") for n in range(10)), follow_up)
+    dropped = answerable("fu", 0.0, 0.0).model_copy(update={"follow_up": True})
+    candidate = run(*(answerable(f"q{n}") for n in range(10)), dropped)
+
+    decision = decide(baseline, candidate)
+
+    assert decision.passed
+    assert decision.regressions == ()
+    assert table(decision.comment, "Metric")["Questions"] == ["10", "10"]
+
+
 # --- the comment ---
 
 

@@ -20,6 +20,10 @@
 #                     (the documents do not answer it; the answer must say so)
 #   cross_language    true when asked in one language about a document that
 #                     exists only in the other. Default false.
+#   previous          for a follow-up: the question asked before it in the
+#                     same conversation. It is asked first and not scored;
+#                     `question` is then asked as its follow-up, and is the
+#                     one scored. `language` is the follow-up's.
 #
 # Changing an item, the judge or its rubric changes the scores it is compared
 # on: a pull request that does so needs a baseline reset (ADR 6).
@@ -209,4 +213,78 @@ question = "كم يبلغ عدد المهاجرين المقيمين في الي
 expected_answer = "لا يذكر التقرير عدد المهاجرين في اليابان."
 expected_sources = []
 language = "ar"
+type = "refusal"
+
+# --- Follow-ups: asked after `previous` in one conversation ----------------
+#
+# Outside the gate set: see docs/features/evals.md.
+
+# Follows the refugee-spending question: "the rest" is the cost it leaves out.
+[[item]]
+id = "fu-en-wdr-2023-1"
+previous = "How much does the international community spend each year, on average, for each refugee hosted in a low- or lower-middle-income country?"
+question = "And who bears the rest of the cost of hosting them?"
+expected_answer = "The host governments: their own expenditure comes on top of the US$585 a year the international community spends per refugee."
+expected_sources = [
+    [{ document = "wb-wdr-2023-overview-en", page = 30 }, { document = "wb-wdr-2023-overview-ar", page = 27 }],
+]
+language = "en"
+type = "fact"
+
+# "Jordan" alone is not a question; after the reform question it asks what Jordan reformed.
+[[item]]
+id = "fu-en-wbl-2026-1"
+previous = "In Women, Business and the Law 2026, which economy led global reform progress, and which restrictions on women's work did it remove?"
+question = "And what did Jordan do?"
+expected_answer = "Jordan introduced a 20 percent quota for women on corporate boards, flexible work provisions, and protection from dismissal for pregnant workers."
+expected_sources = [
+    [{ document = "wb-wbl-2026-executive-summary-en", page = 31 }, { document = "wb-wbl-2026-executive-summary-ar", page = 19 }],
+]
+language = "en"
+type = "fact"
+
+# The same figure for the other group of countries.
+[[item]]
+id = "fu-ar-wdr-2026-1"
+previous = "ما نسبة الوظائف الحالية في البلدان منخفضة ومتوسطة الدخل التي يمكن أتمتتها بالذكاء الاصطناعي التوليدي، وفقاً لتقرير عن التنمية في العالم 2026؟"
+question = "وماذا عن البلدان مرتفعة الدخل؟"
+expected_answer = "نحو 14.2% من الوظائف الحالية."
+expected_sources = [
+    [{ document = "wb-wdr-2026-overview-ar", page = 31 }, { document = "wb-wdr-2026-overview-en", page = 36 }],
+]
+language = "ar"
+type = "number"
+
+# An Arabic follow-up to an English question: answered in Arabic.
+[[item]]
+id = "fu-ar-food-1"
+previous = "How many cubic meters of renewable freshwater per person per year does the MENAAP region have?"
+question = "وما نسبة استخدام المياه التي يستحوذ عليها القطاع الزراعي هناك؟"
+expected_answer = "يستحوذ القطاع الزراعي على نحو 87% من إجمالي استخدام المياه في المنطقة."
+expected_sources = [
+    [{ document = "wb-food-security-jobs-overview-2026-ar", page = 13 }, { document = "wb-food-security-jobs-overview-2026-en", page = 14 }],
+]
+language = "ar"
+type = "number"
+
+# An English follow-up to an Arabic question: answered in English.
+[[item]]
+id = "fu-en-food-2"
+previous = "كم أنفقت بلدان منطقة الشرق الأوسط وشمال أفريقيا وأفغانستان وباكستان التي تتوفر عنها بيانات على دعم المستهلكين سنوياً خلال الفترة 2022–2023؟"
+question = "And how large are food subsidies on average, as a share of GDP?"
+expected_answer = "Food subsidies average about 1 percent of GDP."
+expected_sources = [
+    [{ document = "wb-food-security-jobs-overview-2026-en", page = 19 }, { document = "wb-food-security-jobs-overview-2026-ar", page = 19 }],
+]
+language = "en"
+type = "number"
+
+# Near miss: the cooling-investment share is given for Egypt, not Morocco.
+[[item]]
+id = "fu-ref-en-1"
+previous = "In the Arab Republic of Egypt, what share of firms had invested in cooling technologies to adapt to rising temperatures?"
+question = "What about in Morocco?"
+expected_answer = "The documents do not give this share for Morocco."
+expected_sources = []
+language = "en"
 type = "refusal"

@@ -61,8 +61,12 @@ def item(
     language: str = "en",
     type_: str = "fact",
     expected_answer: str = "As scripted.",
+    previous: str | None = None,
 ) -> str:
-    """One `[[item]]` of a dataset file. A source is a list of (document, page)."""
+    """
+    One `[[item]]` of a dataset file. A source is a list of (document, page).
+    With `previous`, a follow-up to that question.
+    """
     places = ", ".join(
         "[" + ", ".join(f'{{ document = "{d}", page = {p} }}' for d, p in source) + "]"
         for source in sources
@@ -75,6 +79,7 @@ def item(
         f"expected_sources = [{places}]\n"
         f'language = "{language}"\n'
         f'type = "{type_}"\n'
+        + ("" if previous is None else f"previous = {json.dumps(previous, ensure_ascii=False)}\n")
     )
 
 

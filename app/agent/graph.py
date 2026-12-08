@@ -9,6 +9,10 @@ the answering step runs over everything found.
     START -> choose -> (a tool call?) -> use_tools -> (rounds left?) -> choose ...
                     -> (none) -> answer -> END       -> (none) -> answer -> END
 
+A follow-up, asked with its conversation's earlier turns, is first
+rewritten into a standalone question (``app.agent.rewrite``); both graphs
+then run on that question, as on any other.
+
 The fixed router (`router`), for a model whose tool calling is unreliable:
 the documents are searched with the question; when a table is among the
 passages found, the model says whether the question is one for a table, and
@@ -24,7 +28,7 @@ validation and both refusal layers are as they were before the agent.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Annotated, Literal
@@ -45,6 +49,7 @@ from pydantic import BaseModel, ValidationError
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.agent.prompt import ROUTE_SCHEMA, build_agent_messages, build_route_messages
+from app.agent.rewrite import PastTurn, follow_up_language, standalone_question
 from app.agent.tools import MAX_TOOL_CALLS, QUERY_TABLE, SEARCH_DOCUMENTS, TOOLS, Found, Tools
 from app.answering.events import (
     AnswerEvent,
@@ -55,6 +60,7 @@ from app.answering.events import (
     TokenEvent,
     Usage,
 )
+from app.answering.refusal import Language, question_language
 from app.answering.service import (
     Reply,
     StoppedShortError,
@@ -91,11 +97,14 @@ _EVENTS = (StatusEvent, TokenEvent, CitationEvent, FinalEvent, ErrorEvent)
 class Context:
     """What one question is answered with. The same for every step."""
 
+    # The question as asked, or a follow-up rewritten to stand alone.
     question: str
     chat_model: BaseChatModel
     threshold: float
     tools: Tools
     mode: AgentMode
+    # What the answer is written in: the language the person asked in.
+    language: Language
 
     @property
     def found(self) -> Found:
@@ -258,6 +267,7 @@ async def _answer(state: State, runtime: Runtime[Context]) -> dict[str, object]:
         context.chat_model,
         threshold=context.threshold,
         usages=context.found.usages,
+        language=context.language,
     ):
         runtime.stream_writer(event)
     return {}
@@ -295,6 +305,7 @@ async def answer_question(
     threshold: float,
     configurations: FullTextConfigurations,
     mode: AgentMode,
+    history: Sequence[PastTurn] = (),
 ) -> AsyncIterator[AnswerEvent]:
     """
     Answer one question from the corpus, as events of the stream contract.
@@ -303,23 +314,39 @@ async def answer_question(
     the answer model to be asked at all. `configurations` are the full-text
     configurations the settings name; `mode` how the agent uses its tools.
 
+    `history` is the conversation's earlier turns, oldest first, when the
+    question is a follow-up. It is then rewritten into a standalone question
+    (`standalone_question`) before anything is searched, and everything after
+    works from that; the answer is still in the follow-up's language.
+
     Never raises for a failure of the database, the embedder, the re-ranker
     or the model: the failure is logged and the stream ends with an `error`
     event.
     """
+    found = Found()
     tools = Tools(
         session=session,
         embedder=embedder,
         reranker=reranker,
         threshold=threshold,
         configurations=configurations,
-        found=Found(),
+        found=found,
     )
-    context = Context(
-        question=question, chat_model=chat_model, threshold=threshold, tools=tools, mode=mode
-    )
-    start = State(messages=build_agent_messages(question) if mode == "tools" else [])
     try:
+        language = question_language(question)
+        if history:
+            language = follow_up_language(question, history)
+            question, usage = await standalone_question(question, history, chat_model)
+            found.usages.append(usage)
+        context = Context(
+            question=question,
+            chat_model=chat_model,
+            threshold=threshold,
+            tools=tools,
+            mode=mode,
+            language=language,
+        )
+        start = State(messages=build_agent_messages(question) if mode == "tools" else [])
         async for event in build_graph(mode).astream(start, context=context, stream_mode="custom"):
             # Only what the steps write is streamed, and they write only these.
             if isinstance(event, _EVENTS):

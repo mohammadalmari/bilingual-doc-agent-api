@@ -55,11 +55,21 @@ configurations; and after writing the file when an item ended in an error.
 
 Each item has an id, a question, an expected answer, its expected sources,
 a language (`ar` or `en`), a type (`fact`, `number` or `refusal`) and
-whether it is a cross-language question. The header of
-`evals/dataset.toml` describes each field. It holds 18 items on the first
+whether it is a cross-language question; a follow-up also has the
+question asked before it (`previous`). The header of
+`evals/dataset.toml` describes each field. It holds 24 items on the first
 ten documents of the manifest: five English, five Arabic, four
-cross-language (English questions on an Arabic-only report) and four
-refusals, two in each language.
+cross-language (English questions on an Arabic-only report), four
+refusals, two in each language, and six follow-ups.
+
+**A follow-up item is asked in two turns.** Its `previous` question is
+asked first and not scored; its `question`, which only makes sense after
+it ("And what did Jordan do?"), is then asked with that turn as its
+conversation, as `POST /questions` asks a follow-up, and only its answer
+is scored. The six are four English and two Arabic, two of them in the
+other language than the question before (the answer must follow the
+follow-up), and one refusal: "What about in Morocco?" after a figure the
+report gives only for Egypt.
 
 **An expected source is a list of places, any one of which counts.** The
 World Bank publishes some reports in both languages: an answer that cites
@@ -104,6 +114,10 @@ posting the comment are ticket 14's.
 - **The tuning set never counts.** Its item ids are passed as `tuning`;
   those items are left out of the verdict, the regressed questions, the
   metrics shown and the dataset changes.
+- **Follow-ups never count either.** An item with a `previous` question
+  is left out as the tuning set is: its score depends on how the question
+  before it was answered, so a change to the first turn would move it.
+  They are scored in every run, for information.
 - **A dataset change is reported, not compared.** A question in only one
   of the two runs is listed as added or removed and left out of the
   pairing.
@@ -157,6 +171,14 @@ posting the comment are ticket 14's.
   candidate's side, a judge outage, or answers the judge cannot read,
   would take exactly those questions out of the comparison and pass the
   gate. The comment counts the errors on each side.
+- **A follow-up item's retrieval recall is not scored.** The follow-up as
+  written ("What about in Morocco?") is not what is searched: the agent
+  rewrites it into a standalone question first, which the harness does
+  not see. Its latency and tokens are the follow-up's alone, the rewrite
+  included; the previous question's are not counted. A previous question
+  that ends in an error is the item's error, with the time it took as the
+  item's latency. The judge is shown both questions, so that it reads the
+  follow-up as the person meant it.
 - **Items run one after another**, so no item's latency includes another's
   wait. Retrieval is called before the answer, which on the first item
   loads the embedding model and the re-ranker outside the measured time.
@@ -244,15 +266,18 @@ posting the comment are ticket 14's.
   `simple` and embedded with a second model), every reason a run cannot
   start, an item that ends in an error, a judge that fails, a support
   check that fails while correctness is kept, and the harness's own
-  retrieval call failing while the answer is still scored.
+  retrieval call failing while the answer is still scored, and a
+  follow-up item asked after its previous question and scored alone, and
+  one whose previous question fails, an error with its time counted.
 - `test_dataset.py`: the committed dataset loads and covers both
-  languages, cross-language and refusal items, 15 to 20 of them; a
-  dataset that does not check out is refused, each way.
+  languages, cross-language and refusal items, 15 to 20 of them, and four
+  to eight follow-ups in both languages; a dataset that does not check
+  out is refused, each way.
 - `test_scores.py`: unit tests of recall, precision and the percentile.
 - `test_gate.py`: unit tests of the gate on score fixtures: a drop of
   exactly five points passes and one beyond fails, for each gated score; a
   gain offsets a loss; the comparison is paired, not a difference of
-  means; tuning items never count; every metric shown for both runs; the
+  means; tuning items and follow-ups never count; every metric shown for both runs; the
   regressed questions with their scores before and after; an id that
   tries to break the table; a missing baseline; added and removed items;
   a labelled reset; no question in common; a score the candidate lost to

@@ -10,6 +10,11 @@ expected source is a list of places, any one of which counts.
 
 A refusal item expects the corpus not to answer it, and has no expected
 sources.
+
+A two-turn item is a follow-up: `previous` is the question asked before it
+in the same conversation, and `question` only makes sense after it ("And in
+2022?"). The harness asks `previous` first and then the follow-up with that
+turn as its conversation; only the follow-up's answer is scored.
 """
 
 import hashlib
@@ -74,6 +79,12 @@ class EvalItem(BaseModel):
     type: ItemType
     # Asked in one language about a document written in the other.
     cross_language: bool = False
+    # For a follow-up: the question asked before it in the conversation.
+    previous: str | None = Field(default=None, min_length=1)
+
+    @property
+    def follow_up(self) -> bool:
+        return self.previous is not None
 
     @property
     def refusal(self) -> bool:

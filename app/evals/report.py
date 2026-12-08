@@ -50,6 +50,9 @@ class ItemResult(BaseModel):
     language: Language
     type: ItemType
     cross_language: bool
+    # Asked as a follow-up, after the item's previous question. Missing from
+    # files written before follow-ups were scored, which had none.
+    follow_up: bool = False
     # What the answering function ended with: its answer text, whether it
     # refused, or the error it gave instead.
     answer: str

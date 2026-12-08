@@ -17,7 +17,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
-from app.answering.refusal import Language, question_language
+from app.answering.refusal import Language
 from app.retrieval.service import Passage
 from app.tables.query import CatalogueEntry, TableResult
 from app.tables.rows import TableRows, cell_value
@@ -82,8 +82,9 @@ ANSWER_SCHEMA: dict[str, Any] = {
 }
 
 
-# A passage or table tag, opening or closing, however it is spaced or cased.
-_PASSAGE_TAG = re.compile(r"<(?=\s*/?\s*(?:passage|table))", re.IGNORECASE)
+# A tag of the prompts' own (a passage, a table, a conversation's turn),
+# opening or closing, however it is spaced or cased.
+_PASSAGE_TAG = re.compile(r"<(?=\s*/?\s*(?:passage|table|conversation|turn))", re.IGNORECASE)
 
 
 def as_text(untrusted: str) -> str:
@@ -100,7 +101,9 @@ def as_text(untrusted: str) -> str:
 _LANGUAGE_NAMES: dict[Language, str] = {"ar": "Arabic", "en": "English"}
 
 
-def build_messages(question: str, passages: Mapping[str, Passage]) -> list[BaseMessage]:
+def build_messages(
+    question: str, passages: Mapping[str, Passage], language: Language
+) -> list[BaseMessage]:
     """
     The conversation for one question: the instructions, then passages and
     question, and the language to answer in.
@@ -108,9 +111,10 @@ def build_messages(question: str, passages: Mapping[str, Passage]) -> list[BaseM
     The language is named, not left to the model to infer: when the passages
     are in the other language (a cross-language question), or the question
     quotes a name in it, a model can answer in the passages' language. It is
-    the language a refusal of the same question would be in.
+    the language a refusal of the same question would be in. For a follow-up
+    it is the follow-up's, which the standalone question may not be in.
     """
-    language = _LANGUAGE_NAMES[question_language(question)]
+    named = _LANGUAGE_NAMES[language]
     shown = "\n".join(
         f'<passage handle="{handle}">\n{as_text(passage.text)}\n</passage>'
         for handle, passage in passages.items()
@@ -119,7 +123,7 @@ def build_messages(question: str, passages: Mapping[str, Passage]) -> list[BaseM
         SystemMessage(SYSTEM_PROMPT),
         HumanMessage(
             f"<passages>\n{shown}\n</passages>\n\nQuestion: {as_text(question)}\n\n"
-            f"Answer in {language}."
+            f"Answer in {named}."
         ),
     ]
 

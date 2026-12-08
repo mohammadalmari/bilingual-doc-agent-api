@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from app.answering import router as questions
 from app.answering.chat_model import build_chat_model
+from app.conversations import router as conversations
 from app.core import health
 from app.core.database import check_connection, create_engine, create_session_factory
 from app.core.logs import configure_logging
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(questions.router)
     app.include_router(documents.router)
+    app.include_router(conversations.router)
 
     return app
 

@@ -19,6 +19,7 @@ from app.ingestion.text import FullTextConfigurations, normalise
 HEALTH = "/health"
 QUESTIONS = "/questions"
 DOCUMENTS = "/documents"
+CONVERSATIONS = "/conversations"
 
 
 def sheet_rows_path(document_id: str, sheet: str) -> str:
@@ -152,9 +153,17 @@ def parse_events(body: str) -> list[Event]:
     return events
 
 
-async def ask(client: AsyncClient, question: str) -> list[Event]:
-    """Ask a question and give back the events of the answer's stream."""
-    response = await client.post(QUESTIONS, json={"question": question})
+async def ask(client: AsyncClient, question: str, thread_id: str | None = None) -> list[Event]:
+    """
+    Ask a question and give back the events of the answer's stream: a
+    follow-up in a conversation when `thread_id` is given.
+    """
+    body = (
+        {"question": question}
+        if thread_id is None
+        else {"question": question, "thread_id": thread_id}
+    )
+    response = await client.post(QUESTIONS, json=body)
 
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("text/event-stream")

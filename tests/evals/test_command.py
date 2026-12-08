@@ -33,7 +33,7 @@ from tests.evals.conftest import (
     ScriptedJudgeModel,
     item,
 )
-from tests.helpers import HashingEmbedder, OrderKeepingReranker
+from tests.helpers import ENGLISH_REPORT, HashingEmbedder, OrderKeepingReranker
 
 pytestmark = pytest.mark.anyio
 
@@ -348,6 +348,69 @@ async def test_a_run_asks_the_agent_in_the_mode_chosen_and_records_it(
     assert result.input_tokens == calls * 120
 
 
+async def test_a_follow_up_item_is_asked_after_its_previous_question_and_scored_alone(
+    evaluate: Evaluate, english_report: str, judge: ScriptedJudgeModel
+) -> None:
+    standalone = "What was the authority's revenue in 2023?"
+    follow_up = item(
+        "pipeline-then-revenue",
+        "And what was its revenue?",
+        [[(ENGLISH_REPORT.id, 5)]],
+        type_="number",
+        previous=PIPELINE_QUESTION,
+    )
+    model = ByQuestionChatModel(
+        replies={PIPELINE_QUESTION: [PIPELINE], standalone: [REVENUE]},
+        rewrites=[(PIPELINE_QUESTION, standalone)],
+    )
+
+    outcome = await evaluate([follow_up], chat_model=model)
+
+    assert outcome.status == 0, outcome.stderr
+    assert outcome.report is not None
+    [result] = outcome.report.items
+    assert result.follow_up is True
+    assert result.answer == REVENUE.text
+    assert [place.model_dump() for place in result.cited] == [
+        {"document": english_report, "page": 5}
+    ]
+    assert result.scores.citation_recall == 1.0
+    # The follow-up as written is not what is searched.
+    assert result.scores.retrieval_recall_at_k is None
+    assert result.retrieved == []
+    # The rewrite and the answer; the previous question's answer is not counted.
+    assert result.input_tokens == 2 * 120
+    assert judge.asked("correctness") == 1
+    # Judged as asked: after the question it follows.
+    [correctness] = [prompt for prompt in judge.prompts if "<expected_answer>" in prompt]
+    assert PIPELINE_QUESTION in correctness
+
+
+async def test_a_follow_up_item_whose_previous_question_fails_is_an_error_with_its_time_counted(
+    evaluate: Evaluate, english_report: str
+) -> None:
+    follow_up = item(
+        "pipeline-then-revenue",
+        "And what was its revenue?",
+        [[(ENGLISH_REPORT.id, 5)]],
+        previous=PIPELINE_QUESTION,
+    )
+    # No reply for the previous question: the model fails on it.
+    model = ByQuestionChatModel(replies={"revenue": [REVENUE]})
+
+    outcome = await evaluate([follow_up], chat_model=model)
+
+    assert outcome.status == 1
+    assert outcome.report is not None
+    [result] = outcome.report.items
+    assert result.error is not None
+    assert result.error.startswith("the previous question failed")
+    assert result.latency_seconds > 0
+    # The model was asked; what it counted is not known.
+    assert result.input_tokens is None
+    assert result.cost_usd is None
+
+
 @pytest.mark.parametrize(
     ("arguments", "items", "says"),
     [
@@ -469,3 +532,24 @@ async def test_a_failed_retrieval_call_marks_its_item_and_the_answer_is_still_sc
     assert failed.scores.retrieval_recall_at_k is None
     assert failed.scores.answer_correctness == 1.0
     assert failed.scores.citation_recall == 1.0
+
+
+async def test_a_follow_up_item_whose_previous_question_fails_before_the_model_costs_nothing(
+    evaluate: Evaluate, english_report: str
+) -> None:
+    follow_up = item(
+        "pipeline-then-cost",
+        "And what did it cost?",
+        [[(ENGLISH_REPORT.id, 5)]],
+        previous=PIPELINE_QUESTION,
+    )
+
+    # A follow-up has no retrieval call of the harness's own, so the first
+    # re-ranking is the previous question's: it fails before any model.
+    outcome = await evaluate([follow_up], replies={}, reranker=FirstCallFailingReranker())
+
+    assert outcome.report is not None
+    [result] = outcome.report.items
+    assert result.error is not None
+    assert result.error.startswith("the previous question failed")
+    assert (result.input_tokens, result.output_tokens, result.cost_usd) == (0, 0, 0.0)

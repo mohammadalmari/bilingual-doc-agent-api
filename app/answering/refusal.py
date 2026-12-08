@@ -32,11 +32,15 @@ def question_language(question: str) -> Language:
     return "ar" if arabic > other else "en"
 
 
-def refusal(question: str, usage: Usage | None = None) -> FinalEvent:
-    """The `final` event of a question the documents do not answer."""
+def refusal(language: Language, usage: Usage | None = None) -> FinalEvent:
+    """
+    The `final` event of a question the documents do not answer, in the
+    language of the question (`question_language`, or for a follow-up
+    `follow_up_language`).
+    """
     return FinalEvent(
         refusal=True,
-        answer=REFUSALS[question_language(question)],
+        answer=REFUSALS[language],
         sentences=[],
         citations=[],
         usage=usage,

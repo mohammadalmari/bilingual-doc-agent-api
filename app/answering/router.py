@@ -1,14 +1,22 @@
-"""The question endpoint: the agent's answer over server-sent events."""
+"""
+The question endpoint: the agent's answer over server-sent events, each
+answered question kept as a turn of its conversation.
+"""
 
+import logging
+import uuid
 from collections.abc import AsyncIterable
 from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
-from app.agent.graph import answer_question
+from app.agent.graph import FAILED, answer_question
+from app.agent.rewrite import PastTurn
 from app.answering.chat_model import ChatModelDep
+from app.answering.events import ErrorEvent, FinalEvent
+from app.conversations.service import ConversationNotFoundError, history, record_turn
 from app.core.database import SessionDep
 from app.core.settings import SettingsDep
 from app.ingestion.embedder import EmbedderDep
@@ -19,7 +27,11 @@ from app.retrieval.reranker import RerankerDep
 # making the embedder and the chat model read a megabyte.
 MAX_QUESTION_CHARACTERS = 2000
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/questions", tags=["questions"])
+
+NO_CONVERSATION = "No conversation has this thread id"
 
 
 class QuestionRequest(BaseModel):
@@ -27,12 +39,36 @@ class QuestionRequest(BaseModel):
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARACTERS),
     ]
+    thread_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The conversation to continue, from an earlier answer's `final` event. "
+            "Without one, the question starts a new conversation."
+        ),
+    )
+
+
+async def _earlier_turns(body: QuestionRequest, session: SessionDep) -> list[PastTurn]:
+    """The turns a follow-up is read against; none for a new conversation."""
+    if body.thread_id is None:
+        return []
+    try:
+        turns = await history(session, body.thread_id)
+    except ConversationNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_CONVERSATION) from error
+    # Not held open while the model rewrites the follow-up.
+    await session.rollback()
+    return turns
+
+
+EarlierTurnsDep = Annotated[list[PastTurn], Depends(_earlier_turns)]
 
 
 @router.post("", response_class=EventSourceResponse)
 async def ask(
     body: QuestionRequest,
     session: SessionDep,
+    earlier: EarlierTurnsDep,
     embedder: EmbedderDep,
     reranker: RerankerDep,
     chat_model: ChatModelDep,
@@ -40,6 +76,12 @@ async def ask(
 ) -> AsyncIterable[ServerSentEvent]:
     """
     Ask a question about the documents, in Arabic or English.
+
+    Send `thread_id` from an earlier answer to ask a follow-up in that
+    conversation ("and in 2022?"): it is read against the conversation's
+    latest turns, and answered in the language it is written in. Without
+    `thread_id` the question starts a new conversation. 404 when no
+    conversation has the `thread_id` sent.
 
     The response is a stream of server-sent events, each with JSON data:
 
@@ -55,11 +97,15 @@ async def ask(
       streamed text: a sentence whose citations did not hold is left out.
       `refusal` is true when the documents do not contain the answer:
       `answer` then says so in the language of the question, with no
-      sentences and no citations.
+      sentences and no citations. `thread_id` is the conversation the
+      question and its answer are now kept in: send it with the next
+      question to continue the conversation.
     - `error`: the question could not be answered; the message is safe to
       show. Nothing follows it.
 
-    A stream ends with exactly one `final` or one `error`.
+    A stream ends with exactly one `final` or one `error`. A question that
+    ends in an `error` is not kept: without `thread_id`, no conversation is
+    started.
     """
     async for event in answer_question(
         body.question,
@@ -70,5 +116,15 @@ async def ask(
         threshold=settings.reranker_threshold,
         configurations=FullTextConfigurations.from_settings(settings),
         mode=settings.agent_mode,
+        history=earlier,
     ):
+        if isinstance(event, FinalEvent):
+            try:
+                thread_id = await record_turn(session, body.thread_id, body.question, event)
+            except Exception:
+                logger.exception("Keeping an answered question in its conversation failed")
+                failed = ErrorEvent(message=FAILED)
+                yield ServerSentEvent(event=failed.event, data=failed)
+                return
+            event = event.model_copy(update={"thread_id": thread_id})
         yield ServerSentEvent(event=event.event, data=event)

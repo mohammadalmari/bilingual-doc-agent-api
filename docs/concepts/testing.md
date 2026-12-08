@@ -71,7 +71,8 @@ the same database; `tests/core/test_production.py` does.
 | `make_document` | Puts a document in as rows, a page per text, then chunks and embeds it with the real stages. For a test where the text matters, not the file |
 | `english_report` | The English fixture PDF put through the three real stages. Gives the document's id |
 | `regional_figures` | The fixture spreadsheet's sheets extracted into tables, chunked and embedded by the real stages. Gives the document's id |
-| `chat_model` (in `tests/answering/`) | The scripted chat model the app will use. Set its `script` |
+| `chat_model` (in `tests/answering/`, `tests/agent/`, `tests/conversations/`) | The scripted chat model the app will use. Set its `script`, and for a follow-up its `rewrites` |
+| `make_conversation` (in `tests/conversations/`) | Puts a conversation in as rows, its turns in order, each cited unless it is a refusal. Gives its thread id |
 
 ### Models are stand-ins
 
