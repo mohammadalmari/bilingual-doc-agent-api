@@ -15,6 +15,7 @@ question by the re-ranker, and its order is the one returned.
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
+from typing import Literal
 
 from asyncer import asyncify
 from pgvector.sqlalchemy import Vector
@@ -57,6 +58,8 @@ _NEAREST = text(
            OR document.publication_date >= CAST(:published_from AS date))
       AND (CAST(:published_to AS date) IS NULL
            OR document.publication_date <= CAST(:published_to AS date))
+      AND (CAST(:language AS text) IS NULL
+           OR chunk.language IN (CAST(:language AS text), 'mixed'))
     ORDER BY embedding.vector <=> CAST(:question AS vector)
     LIMIT :limit
     """
@@ -108,6 +111,8 @@ _MATCHING = text(
            OR document.publication_date >= CAST(:published_from AS date))
       AND (CAST(:published_to AS date) IS NULL
            OR document.publication_date <= CAST(:published_to AS date))
+      AND (CAST(:language AS text) IS NULL
+           OR chunk.language IN (CAST(:language AS text), 'mixed'))
     ORDER BY cardinality(ARRAY(
                  SELECT unnest(question.lexemes)
                  INTERSECT
@@ -163,6 +168,11 @@ _PASSAGES = text(
     WHERE chunk.id = ANY(:chunk_ids)
     """
 )
+
+
+# A chunk's language as the chunk stage tags it, less `mixed`: a filter for
+# one language keeps the mixed chunks too, which have words of both.
+type SearchLanguage = Literal["ar", "en"]
 
 
 @dataclass(frozen=True)
@@ -227,6 +237,7 @@ async def retrieve(
     configurations: FullTextConfigurations,
     date_range: DateRange | None = None,
     document_ids: Collection[str] | None = None,
+    language: SearchLanguage | None = None,
     limit: int = PASSAGE_LIMIT,
 ) -> list[Passage]:
     """
@@ -234,9 +245,9 @@ async def retrieve(
 
     `configurations` are the full-text configurations the chunks were
     indexed under, which the settings name. `date_range` keeps only
-    documents published within it, and `document_ids`
-    only those documents. An empty `document_ids` is a filter no document
-    passes, not the absence of one.
+    documents published within it, `document_ids` only those documents, and
+    `language` only chunks in that language or mixed. An empty
+    `document_ids` is a filter no document passes, not the absence of one.
 
     Only reads, and ends the session's transaction once it has read, before
     the re-ranker starts: the connection must not wait out a model. It ends
@@ -253,6 +264,7 @@ async def retrieve(
         "document_ids": None if document_ids is None else list(document_ids),
         "published_from": None if date_range is None else date_range.start,
         "published_to": None if date_range is None else date_range.end,
+        "language": language,
     }
     # The model blocks for as long as it computes.
     [vector] = await asyncify(embedder.embed)([question])

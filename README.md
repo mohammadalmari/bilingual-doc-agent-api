@@ -120,6 +120,11 @@ FASTAPI_CHAT_MODEL_PROVIDER=ollama
 FASTAPI_CHAT_MODEL=gemma4:e4b
 ```
 
+With a local model the agent takes the fixed router rather than free tool
+choice, unless `FASTAPI_AGENT_MODE` says otherwise: `gemma4:e4b` answered
+better with it in the evals, and in half the time. See
+[docs/features/agent.md](docs/features/agent.md#known-costs-and-limits).
+
 The tag verified is **`gemma4:e4b`** (6.6 GB), with Ollama 0.40.19 on
 macOS: see [docs/features/answering.md](docs/features/answering.md) for
 what was run. Pull it once with `ollama pull gemma4:e4b`. Ollama is
@@ -164,7 +169,7 @@ Compose reads its values from the shell or from `.env`. It needs
 `.env` (letters and digits: it goes into a connection string). It passes
 on the chat model's settings
 (`FASTAPI_CHAT_MODEL_PROVIDER`, `FASTAPI_CHAT_MODEL`,
-`ANTHROPIC_API_KEY`) and the retrieval models' (see the list in
+`FASTAPI_AGENT_MODE`, `ANTHROPIC_API_KEY`) and the retrieval models' (see the list in
 `compose.yaml`). `FASTAPI_DEBUG` and `DATABASE_URL` in `.env` are not
 read: the API in compose always runs in production mode, against the
 compose database. `OLLAMA_BASE_URL` overrides where Ollama is looked for,

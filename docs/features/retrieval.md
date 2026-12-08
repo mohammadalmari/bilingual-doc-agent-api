@@ -43,9 +43,14 @@
    `FASTAPI_RERANKER_MODEL` names another. Its order is the one returned,
    cut to eight passages, and each passage carries its score.
 
-Both legs take the same two optional filters: `document_ids`, and a
+Both legs take the same three optional filters: `document_ids`, a
 `date_range` on the document's publication date, which ingestion takes
-from the sources manifest.
+from the sources manifest, and a `language`, `ar` or `en`, on the chunk's
+language. A language keeps the chunks tagged with it and those tagged
+mixed, which have a fifth or more of their words in each script: an
+Arabic table with English headers is one. The [agent](agent.md)'s
+`search_documents` passes the dates and the language the model asks
+for.
 
 The re-ranker's weights are fetched once, by a person:
 
@@ -249,7 +254,8 @@ uv run hf download BAAI/bge-reranker-v2-m3
   first, the
   re-ranker's order and score, how many candidates it is given, that no
   transaction is open while it reads, the document filter and the date
-  range in each leg, and one document id passed as a string.
+  range in each leg, the language filter in each leg (mixed chunks kept
+  by both languages), and one document id passed as a string.
 - `test_fusion.py`, unit tests of reciprocal rank fusion.
 - `test_reranker.py`, the app's own re-ranker with the library's
   cross-encoder replaced by one that records how it is used: the limit

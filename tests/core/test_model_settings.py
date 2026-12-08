@@ -118,3 +118,29 @@ def test_a_provider_the_app_cannot_build_is_refused() -> None:
 
     with pytest.raises(ValidationError, match="chat_model_provider"):
         Settings(_env_file=None, debug=True, **given)
+
+
+@pytest.mark.parametrize(
+    ("provider", "set_to", "mode"),
+    [
+        pytest.param("anthropic", None, "tools", id="hosted-default"),
+        pytest.param("ollama", None, "router", id="local-default"),
+        pytest.param("anthropic", "router", "router", id="hosted-set"),
+        pytest.param("ollama", "tools", "tools", id="local-set"),
+    ],
+)
+def test_the_agent_mode_follows_the_provider_unless_it_is_set(
+    monkeypatch: pytest.MonkeyPatch, provider: str, set_to: str | None, mode: str
+) -> None:
+    # Through the environment, as compose passes it: unset is empty there.
+    monkeypatch.setenv("FASTAPI_CHAT_MODEL_PROVIDER", provider)
+    monkeypatch.setenv("FASTAPI_AGENT_MODE", set_to or "")
+
+    assert Settings(_env_file=None, debug=True).agent_mode == mode
+
+
+def test_an_agent_mode_the_app_does_not_have_is_refused() -> None:
+    given: dict[str, Any] = {"agent_mode": "planner"}
+
+    with pytest.raises(ValidationError, match="agent_mode"):
+        Settings(_env_file=None, debug=True, **given)

@@ -6,7 +6,7 @@
 
 - No tables and no routes. It reads the tables
   [ingestion](ingestion.md) fills, and asks questions through
-  `answer_question`, the function `POST /questions` streams
+  `answer_question`, the [agent](agent.md) `POST /questions` streams
   ([answering](answering.md)), and through `retrieve`
   ([retrieval](retrieval.md)).
 - The eval dataset, `evals/dataset.toml`, and the price table,
@@ -33,13 +33,15 @@
 ```bash
 uv run python -m app.evals run
 uv run python -m app.evals run --chat-model claude-sonnet-5-5 --item ar-wdr-2026-1
+uv run python -m app.evals run --agent-mode router
 ```
 
 It needs what the app needs to answer (the database with the corpus
 ingested, the embedding model and re-ranker on disk, the chat model's
 key) and `ANTHROPIC_API_KEY` for the judge. `--embedding-model`,
-`--chat-model`, `--full-text-arabic` and `--full-text-english` replace the
-settings for one run; `--k` sets how many of retrieval's passages count for
+`--chat-model`, `--agent-mode`, `--full-text-arabic` and
+`--full-text-english` replace the settings for one run, and the run file
+records each; `--k` sets how many of retrieval's passages count for
 retrieval recall (8 by default, as many as answering uses); `--item`, which
 may be repeated, runs only those items; `--output` names the file.
 

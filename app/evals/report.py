@@ -18,6 +18,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.answering.refusal import Language
+from app.core.settings.models import AgentMode
 from app.evals.dataset import ItemType, Place
 from app.evals.scores import mean, percentile
 
@@ -79,6 +80,8 @@ class RunParameters(BaseModel):
     reranker_model: str
     reranker_threshold: float
     chat_model: str
+    # None in a run file from before the agent: the fixed path of then.
+    agent_mode: AgentMode | None = None
     full_text_configuration_arabic: str
     full_text_configuration_english: str
     judge_model: str

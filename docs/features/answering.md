@@ -1,25 +1,27 @@
 # Answering
 
-`app/answering/`: answering a question from retrieved passages, as a
-stream of events with a citation for every sentence, or a refusal when
-the corpus does not contain the answer.
+`app/answering/`: answering a question from the passages the
+[agent](agent.md) found, as a stream of events with a citation for every
+sentence, or a refusal when the corpus does not contain the answer.
 
 ## What it owns
 
 - `POST /questions`.
 - The stream contract: the five events a question produces. The web app
   is built against it and the eval harness reads the same events.
-- The chat model interface, and the prompt.
-- No tables. It builds on [retrieval](retrieval.md) for the passages.
+- The chat model interface, and the answer's prompt.
+- No tables. The [agent](agent.md) finds the passages, with
+  [retrieval](retrieval.md) and [tables](tables.md), and calls the
+  answering step here.
 
 ## The modules
 
 | Module | Holds |
 | ------ | ----- |
-| `router.py` | The route: the question's limits, the events as server-sent events |
-| `service.py` | The answering function, `answer_question`: from a question to events. Turning handles into citations |
+| `router.py` | The route: the question's limits, the agent's events as server-sent events |
+| `service.py` | The answering step, `answer_from_passages`: from passages under handles to events. Turning handles into citations; the table path's query, `query_passage` |
 | `events.py` | The stream contract: one class per event |
-| `prompt.py` | What the chat model is shown, the shape it must return, and the retry's message |
+| `prompt.py` | What the chat model is shown, the shape it must return, the retry's message, and a table as it is shown to write a query |
 | `refusal.py` | The refusal's wording in each language, and `question_language`, which picks one |
 | `chat_model.py` | `build_chat_model`, which picks the model from the settings; `ChatModelDep` |
 
@@ -28,18 +30,19 @@ the corpus does not contain the answer.
 Five events, each with JSON data. Their fields are in the generated
 reference (`/docs`); the order is fixed here:
 
-1. `status` with step `searching`
-2. `status` with step `querying`, only when the best passage is a table
-   (see [the table path](#the-table-path))
-3. `status` with step `answering`
-4. for each sentence: its `token` events, then one `citation` event per
+1. `status` events for the tools the [agent](agent.md) runs: `searching`
+   for each search, `querying` for each query of a table. With the fixed
+   router that is `searching`, then `querying` when a table is queried
+   (see [the table path](#the-table-path)).
+2. `status` with step `answering`
+3. for each sentence: its `token` events, then one `citation` event per
    passage it rests on
-5. one `final`
+4. one `final`
 
 An `error` ends the stream instead, at any point. A stream ends with
 exactly one `final` or one `error`. A refusal at the threshold comes
-straight after `status` `searching`: the model is not asked, so there is
-no `answering` step.
+straight after the last search's `status`: the answer model is not asked,
+so there is no `answering` step.
 
 - **`final` replaces the streamed text.** A sentence none of whose handles
   was shown is streamed as tokens, since its handles arrive after its
@@ -63,10 +66,11 @@ no `answering` step.
 
 ## The table path
 
-When the best passage after re-ranking (the one labelled `P1`) is a
-table's chunk, a spreadsheet's sheet or a table on a PDF page, the answer
-is computed from the table rather than read from its description (ADR 3,
-[tables](tables.md)):
+With the fixed router, when a table's chunk (a spreadsheet's sheet or a
+table on a PDF page) is among the passages found and the model says the
+question is one for a table, the answer is computed from the
+highest-ranked table rather than read from its description (ADR 3,
+[tables](tables.md), [agent](agent.md#the-two-modes)):
 
 1. `status` `querying`. The model is shown the question, the table's
    columns with their headers and types, and its first five rows, and
@@ -81,15 +85,16 @@ is computed from the table rather than read from its description (ADR 3,
 
 A query that is refused or fails leaves the passage as it was, and the
 answer is asked for from the description: the warning in the log has the
-statement and why. This is a fixed rule, not a tool the model picks;
-ticket 17's agent will choose instead.
+statement and why. With free tool choice the model writes its queries
+itself, through the `query_table` tool.
 
 ## Refusal
 
 A **Refusal** comes from one of three places, checked in this order:
 
-1. **No passage reaches the re-ranker threshold.** The model is not
-   called. No passages at all (nothing ingested, or a filter nothing
+1. **No passage reaches the re-ranker threshold.** The answer model is
+   not called; with free tool choice the model has only been asked which
+   tool to call. No passages at all (nothing ingested, or a filter nothing
    passes) is the same case.
 2. **The model sets `answerable` to false.** The prompt asks it to decide
    first whether the passages answer the question as asked (the year, the
@@ -167,7 +172,8 @@ map.
   instructions and an answer fit in 16k, in Arabic too.
 - **Nothing but `ErrorEvent` leaves the function for a failure.** The
   response has started, so there is no status code left to send.
-  `answer_question` catches every exception, logs it and yields `error`.
+  `answer_question` in `app/agent/graph.py` catches every exception, logs
+  it and yields `error`.
 - **Nothing outside `chat_model.py` names a provider.** The rest of the
   code sees LangChain's `BaseChatModel`. A second provider is one more
   case in `build_chat_model` and one more value of the setting.
@@ -249,11 +255,12 @@ map.
   and is refused in English.
 - **A retry costs a second model call** with the first reply in its
   prompt; `final.usage` counts both.
-- **The table path costs one more model call**, for the query, and
-  `final.usage` counts it. A reply that stops early is an `error`, as for
-  an answer.
-- **Only the best passage is queried.** A table passage in second place
-  is shown as its description.
+- **The table path costs two more model calls** with the router, the
+  route and the query, and `final.usage` counts them. A reply that stops
+  early is an `error`, as for an answer.
+- **The router queries only the highest-ranked table.** Another table
+  passage is shown as its description. Free tool choice may query any
+  table a search showed.
 - **Layer two relies on the provider keeping `answerable` first** while
   streaming. If it did not, a near-miss's sentences would be streamed
   before the flag arrived; `final` would still replace them.
@@ -360,6 +367,9 @@ map.
   cut off at its limit (an `error`), and a reply that says the passages
   do not answer (a refusal). No real model runs in the tests.
 - `test_snippet.py`, unit tests of the citation's snippet.
+These run with the fixed router, the tests' default; free tool choice is
+tested in `tests/agent/` ([agent](agent.md#tests)).
+
 - `test_table_questions.py`, over HTTP with the fixture spreadsheet: the
   table path in English and Arabic, cited to the sheet and row, the rows
   of a citation's locator, an aggregate cited to the whole table, and
@@ -369,4 +379,6 @@ map.
 
 The scripted model cites "the passage containing this phrase", which it
 finds by reading the passages out of its prompt as a model would. That is
-the one place the tests know the prompt's layout.
+the one place the tests know the prompt's layout. Its `prompts` are the
+calls of the answer model, answers and table queries; the agent's tool
+choices and routes are recorded apart, in `decisions`.

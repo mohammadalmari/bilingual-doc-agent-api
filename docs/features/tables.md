@@ -143,11 +143,14 @@ stored left to right, and the lam-alef pair reversed (ADR 8).
 
 ## Answering from a table
 
-When the best passage after re-ranking is a table's chunk, a sheet's or a
-PDF page's, answering takes the table path (see [answering](answering.md#the-table-path)): the model
-is shown the table's columns and first five rows and writes one `SELECT`;
-`query_table` runs it; the result replaces the table's passage under the
-same handle.
+The [agent](agent.md) queries a table it found: with free tool choice the
+model calls the `query_table` tool with a `SELECT` of a table a search
+showed it; with the fixed router, the highest-ranked table is queried when
+the model says the question is one for a table (see
+[answering](answering.md#the-table-path)). Either way the model is shown
+the table's columns and first five rows, `query_table` runs its `SELECT`,
+and the first result of a table replaces the table's passage under the same
+handle.
 
 A result is **traced** when its rows are rows of the table: `source_row`
 is added to the query, and a sheet citation's locator names those rows. A
@@ -163,9 +166,9 @@ the rows returned alone. Its locator spans every row.
 - **The model's statement is untrusted.** Four guards, each enough on its
   own for what it covers:
   1. *The check.* It is parsed with sqlglot as PostgreSQL, and must be one
-     `SELECT` over exactly one extracted table: on the table path, the
-     one the model was shown, so the citation's sheet is always the
-     sheet the figures came from. Every node of the
+     `SELECT` over exactly one extracted table, one the model was shown
+     (`only`), so the citation's sheet is always the sheet the figures
+     came from. Every node of the
      tree must be on an allow-list of node types and functions; casts to
      `reg*` types are refused; `INTO`, locks, `WITH`, set operations and
      other schemas are refused. Table names are rewritten to
@@ -184,7 +187,8 @@ the rows returned alone. Its locator spans every row.
   as a placeholder: `LIKE '%China%'` and `customers % 10` would fail. Don't
   pass parameters to that call, and don't escape `%` by hand.
 - **A refused or failed query is not an error.** The answer goes on from
-  the passages as they were, and the reason goes to the log.
+  the passages as they were, and the reason goes to the log; with free
+  tool choice the model is also told why, and may query again.
 - **`source_row` belongs to the table.** No header gets it as a name, and a
   query that names a column `_source_row` is refused, since that alias is
   the one the traced rows are read from.
@@ -202,10 +206,10 @@ the rows returned alone. Its locator spans every row.
   Postgres types, sorts and sums.
 - **A query reads one table.** A join across sheets would need a locator
   for each, and a citation has one.
-- **The table path is fixed, not a tool the model chooses.** Whether to
-  query is decided by retrieval: the best passage is a table, or it is
-  not. The model is asked twice, once for the query and once for the
-  answer, so the stream adds a `querying` step.
+- **Whether to query is the agent's decision**, not a rule of retrieval's
+  order: with free tool choice the model calls `query_table`, with the
+  fixed router it says whether the question is one for a table. Each query
+  is a `querying` step in the stream.
 - **The role exists outside the migration's control.** Roles belong to the
   cluster, so the migration creates `table_reader` only if it is missing
   and never drops it. The user that runs the API must be able to `SET
