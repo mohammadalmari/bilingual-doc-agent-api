@@ -23,6 +23,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core.tracing import step
 from app.ingestion.embedder import Embedder
 from app.ingestion.models import EMBEDDING_DIMENSIONS
 from app.ingestion.text import FullTextConfigurations, normalise, split_scripts
@@ -267,35 +268,41 @@ async def retrieve(
         "published_to": None if date_range is None else date_range.end,
         "language": language,
     }
-    # The model blocks for as long as it computes.
-    [vector] = await asyncify(embedder.embed)([question], kind="query")
-    connection = await session.connection()
-    nearest = await connection.scalars(
-        _NEAREST, {"question": vector, "model": embedder.model, "limit": LEG_LIMIT, **scope}
-    )
-    # Postgres cannot store the NUL character, nor take it in a query.
-    arabic, other = search_terms(question.replace("\x00", " "))
-    matching = await connection.scalars(
-        _MATCHING,
-        {
-            "arabic": arabic,
-            "other": other,
-            "arabic_configuration": configurations.arabic,
-            "english_configuration": configurations.english,
-            "limit": LEG_LIMIT,
-            **scope,
-        },
-    )
-    candidates = reciprocal_rank_fusion([nearest.all(), matching.all()])[:CANDIDATE_LIMIT]
-    found = {row[0]: row for row in await connection.execute(_PASSAGES, {"chunk_ids": candidates})}
-    # In the merged order, which is the order the re-ranker's ties keep. A
-    # chunk deleted since the searches ran is no longer a candidate.
-    chosen = [found[chunk_id] for chunk_id in candidates if chunk_id in found]
+    # Both searches and their merge; the re-ranking after them is a step
+    # of its own.
+    with step("retrieval", "retriever"):
+        # The model blocks for as long as it computes.
+        [vector] = await asyncify(embedder.embed)([question], kind="query")
+        connection = await session.connection()
+        nearest = await connection.scalars(
+            _NEAREST, {"question": vector, "model": embedder.model, "limit": LEG_LIMIT, **scope}
+        )
+        # Postgres cannot store the NUL character, nor take it in a query.
+        arabic, other = search_terms(question.replace("\x00", " "))
+        matching = await connection.scalars(
+            _MATCHING,
+            {
+                "arabic": arabic,
+                "other": other,
+                "arabic_configuration": configurations.arabic,
+                "english_configuration": configurations.english,
+                "limit": LEG_LIMIT,
+                **scope,
+            },
+        )
+        candidates = reciprocal_rank_fusion([nearest.all(), matching.all()])[:CANDIDATE_LIMIT]
+        found = {
+            row[0]: row for row in await connection.execute(_PASSAGES, {"chunk_ids": candidates})
+        }
+        # In the merged order, which is the order the re-ranker's ties keep. A
+        # chunk deleted since the searches ran is no longer a candidate.
+        chosen = [found[chunk_id] for chunk_id in candidates if chunk_id in found]
     await session.rollback()
     if not chosen:
         return []
 
-    scores = await reranker.score(question, [row[1] for row in chosen])
+    with step("re-ranking"):
+        scores = await reranker.score(question, [row[1] for row in chosen])
     passages = [
         Passage(
             chunk_id=row[0],

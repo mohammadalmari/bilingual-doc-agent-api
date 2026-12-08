@@ -1,6 +1,7 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from asyncer import asyncify
 from fastapi import FastAPI
 
 from app.answering import router as questions
@@ -13,6 +14,7 @@ from app.core.security import install_security
 from app.core.security.middleware import OPENAPI_URL
 from app.core.settings import Settings, get_settings
 from app.core.settings.security import MAX_BODY_SIZE
+from app.core.tracing import build_tracer
 from app.documents import router as documents
 from app.ingestion.embedder import SentenceTransformerEmbedder
 from app.retrieval.reranker import CrossEncoderReranker
@@ -47,7 +49,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             app.state.reranker = CrossEncoderReranker(settings.reranker_model)
             app.state.chat_model = build_chat_model(settings)
-            yield
+            # Does nothing with tracing off; on, it connects to nothing
+            # until the first trace is sent.
+            tracer = build_tracer(settings)
+            app.state.tracer = tracer
+            try:
+                yield
+            finally:
+                # What is still to be sent, before the process ends. Off the
+                # loop: with Langfuse down, the flush waits out its timeout.
+                await asyncify(tracer.shutdown)()
         finally:
             await engine.dispose()
 

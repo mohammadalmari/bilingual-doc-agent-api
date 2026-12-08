@@ -53,6 +53,8 @@ COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini pyproject.toml ./
 COPY migrations ./migrations
 COPY app ./app
+# What each chat model costs, for the tracing profile's cost per question.
+COPY evals/prices.toml ./evals/prices.toml
 # Production writes error.log and security.log here.
 RUN mkdir logs && chown app:app logs
 

@@ -19,6 +19,7 @@ from app.answering.events import ErrorEvent, FinalEvent
 from app.conversations.service import ConversationNotFoundError, history, record_turn
 from app.core.database import SessionDep
 from app.core.settings import SettingsDep
+from app.core.tracing import TracerDep
 from app.ingestion.embedder import EmbedderDep
 from app.ingestion.text import FullTextConfigurations
 from app.retrieval.reranker import RerankerDep
@@ -73,6 +74,7 @@ async def ask(
     reranker: RerankerDep,
     chat_model: ChatModelDep,
     settings: SettingsDep,
+    tracer: TracerDep,
 ) -> AsyncIterable[ServerSentEvent]:
     """
     Ask a question about the documents, in Arabic or English.
@@ -131,26 +133,34 @@ async def ask(
     ends in an `error` is not kept: without `thread_id`, no conversation is
     started.
     """
-    async for event in answer_question(
-        body.question,
-        session=session,
-        embedder=embedder,
-        reranker=reranker,
-        chat_model=chat_model,
-        threshold=settings.reranker_threshold,
-        name_threshold=settings.document_name_threshold,
-        configurations=FullTextConfigurations.from_settings(settings),
-        mode=settings.agent_mode,
-        history=earlier,
-        chat_model_name=chat_model_name(settings),
-    ):
-        if isinstance(event, FinalEvent):
-            try:
-                thread_id = await record_turn(session, body.thread_id, body.question, event)
-            except Exception:
-                logger.exception("Keeping an answered question in its conversation failed")
-                failed = ErrorEvent(message=FAILED)
-                yield ServerSentEvent(event=failed.event, data=failed)
-                return
-            event = event.model_copy(update={"thread_id": thread_id})
-        yield ServerSentEvent(event=event.event, data=event)
+    # One trace per question, when tracing is on.
+    with tracer.question(body.question) as trace:
+        async for event in answer_question(
+            body.question,
+            session=session,
+            embedder=embedder,
+            reranker=reranker,
+            chat_model=chat_model,
+            threshold=settings.reranker_threshold,
+            name_threshold=settings.document_name_threshold,
+            configurations=FullTextConfigurations.from_settings(settings),
+            mode=settings.agent_mode,
+            history=earlier,
+            chat_model_name=chat_model_name(settings),
+        ):
+            if isinstance(event, FinalEvent):
+                try:
+                    thread_id = await record_turn(session, body.thread_id, body.question, event)
+                except Exception:
+                    logger.exception("Keeping an answered question in its conversation failed")
+                    failed = ErrorEvent(message=FAILED)
+                    trace.finish({"error": FAILED}, failed=True)
+                    yield ServerSentEvent(event=failed.event, data=failed)
+                    return
+                event = event.model_copy(update={"thread_id": thread_id})
+                trace.finish(
+                    {"answer": event.answer, "refusal": event.refusal, "thread_id": str(thread_id)}
+                )
+            elif isinstance(event, ErrorEvent):
+                trace.finish({"error": event.message}, failed=True)
+            yield ServerSentEvent(event=event.event, data=event)

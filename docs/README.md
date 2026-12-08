@@ -25,6 +25,8 @@ How the API works and why it is built the way it is. The
   [evals](features/evals.md) page.
 - "How does the app reach Postgres, who commits, and how are tables
   made?" The [database](concepts/database.md) page.
+- "What did this question cost, and where did its time go?" The
+  [tracing](concepts/tracing.md) page.
 - "Which database do the tests run in, and what is reset between them?" The
   [testing](concepts/testing.md) page.
 

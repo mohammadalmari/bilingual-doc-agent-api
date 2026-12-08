@@ -317,7 +317,9 @@ posting the comment are ticket 14's.
 - **The judge's model is pinned in the code, not taken from the settings.**
   Changing it, or a rubric, changes every score (ADR 6).
 - **Latency and tokens are measured by the harness**, from the events
-  answering gives back; nothing is read from Langfuse (ADR 6).
+  answering gives back; nothing is read from Langfuse (ADR 6). It goes
+  the other way: the tracing profile prices model calls from the
+  harness's `evals/prices.toml` ([tracing](../concepts/tracing.md)).
 - **A failure of the harness's own retrieval call or of the judge is the
   item's error**, not the run's end: the other items are scored, the file
   is written, and the command exits 1. Correctness and the support check
