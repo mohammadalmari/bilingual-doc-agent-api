@@ -2,11 +2,12 @@
 Fixtures for the answering tests: a chat model that says what the test
 scripted.
 
-The model is asked three kinds of thing. The answer, and a table's query,
+The model is asked four kinds of thing. The answer, and a table's query,
 are recorded in `prompts`: one entry per call of the answer model, which is
 what the tests count. Which tool to call (free tool choice) and whether a
 question is one for a table (the fixed router) are the agent's decisions,
-recorded apart in `decisions`.
+recorded apart in `decisions`. Rewriting a follow-up into a standalone
+question is recorded in `rewrites_asked`.
 """
 
 import json
@@ -41,6 +42,12 @@ _SHOWN_PASSAGE = re.compile(r'<passage handle="([^"]+)">\n(.*?)\n</passage>', re
 # How the app shows an extracted table when it asks for a query. The fake
 # answers such a prompt with its `sql`.
 _SHOWN_TABLE = re.compile(r'<table name="[^"]+">')
+
+# How the app shows a follow-up and its conversation when it asks for the
+# standalone question. The fake reads the conversation to rewrite, as a
+# model does.
+_SHOWN_CONVERSATION = re.compile(r"<conversation>\n(.*)\n</conversation>", re.DOTALL)
+_SHOWN_FOLLOW_UP = re.compile(r"^Follow-up: (.*)$", re.MULTILINE)
 
 
 def shown_passages(prompt: str) -> list[tuple[str, str]]:
@@ -109,9 +116,17 @@ class ScriptedChatModel(BaseChatModel):
     prompts: list[str] = Field(default_factory=list)
     # What the agent's decisions were made from, one entry per call.
     decisions: list[str] = Field(default_factory=list)
+    # How it rewrites a follow-up: (a phrase, the standalone question). The
+    # first whose phrase is in the conversation it is shown is written;
+    # with none, the follow-up as it was asked.
+    rewrites: list[tuple[str, str]] = Field(default_factory=list)
+    # Sent as it is in place of a rewrite, for replies no schema allows.
+    raw_rewrite: str | None = None
+    # What each rewrite was asked from, one entry per call.
+    rewrites_asked: list[str] = Field(default_factory=list)
     # What this copy of the model is for: set by `bind_tools` and by asking
-    # for the router's schema.
-    role: Literal["answer", "route", "tools"] = "answer"
+    # for the router's or the rewrite's schema.
+    role: Literal["answer", "route", "tools", "rewrite"] = "answer"
 
     @property
     @override
@@ -125,6 +140,8 @@ class ScriptedChatModel(BaseChatModel):
         if isinstance(schema, dict) and schema.get("title") == "Route":
             # A shallow copy: the lists that record calls are the same lists.
             return self.model_copy(update={"role": "route"}) | JsonOutputParser()
+        if isinstance(schema, dict) and schema.get("title") == "StandaloneQuestion":
+            return self.model_copy(update={"role": "rewrite"}) | JsonOutputParser()
         return self | JsonOutputParser()
 
     @override
@@ -150,7 +167,9 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
         prompt = "\n".join(str(message.content) for message in messages)
-        if self.role != "answer":
+        if self.role == "rewrite":
+            self.rewrites_asked.append(prompt)
+        elif self.role != "answer":
             self.decisions.append(prompt)
             if self.decision_error is not None:
                 raise self.decision_error
@@ -162,16 +181,7 @@ class ScriptedChatModel(BaseChatModel):
         if self.error is not None:
             raise self.error
 
-        if self.role == "route":
-            route = self.route or ("table" if self.sql is not None else "documents")
-            reply = json.dumps({"route": route})
-        elif _SHOWN_TABLE.search(prompt):
-            assert self.sql is not None, "The model was asked for a query: script its `sql`"
-            reply = json.dumps({"sql": self.sql}, ensure_ascii=False)
-        elif self.raw_reply is not None:
-            reply = self.raw_reply
-        else:
-            reply = self._reply(prompt)
+        reply = self._text_reply(prompt)
         # An empty reply is still one, empty, last piece.
         pieces = [reply[start : start + _PIECE] for start in range(0, len(reply), _PIECE)] or [""]
         for piece in pieces[:-1]:
@@ -218,6 +228,32 @@ class ScriptedChatModel(BaseChatModel):
                 chunk_position="last",
             )
         )
+
+    def _text_reply(self, prompt: str) -> str:
+        """What the model writes, as text: a route, a rewrite, a query or an answer."""
+        if self.role == "route":
+            route = self.route or ("table" if self.sql is not None else "documents")
+            return json.dumps({"route": route})
+        if self.role == "rewrite":
+            return self._rewrite(prompt)
+        if _SHOWN_TABLE.search(prompt):
+            assert self.sql is not None, "The model was asked for a query: script its `sql`"
+            return json.dumps({"sql": self.sql}, ensure_ascii=False)
+        if self.raw_reply is not None:
+            return self.raw_reply
+        return self._reply(prompt)
+
+    def _rewrite(self, prompt: str) -> str:
+        if self.raw_rewrite is not None:
+            return self.raw_rewrite
+        conversation = _SHOWN_CONVERSATION.search(prompt)
+        follow_up = _SHOWN_FOLLOW_UP.search(prompt)
+        assert conversation and follow_up, "The model was asked to rewrite, but shown no follow-up"
+        question = next(
+            (standalone for phrase, standalone in self.rewrites if phrase in conversation.group(1)),
+            follow_up.group(1),
+        )
+        return json.dumps({"question": question}, ensure_ascii=False)
 
     def _reply(self, prompt: str) -> str:
         shown = shown_passages(prompt)

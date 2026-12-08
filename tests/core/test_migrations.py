@@ -15,6 +15,7 @@ from sqlalchemy import NullPool, create_engine
 from sqlalchemy.schema import SchemaItem
 from sqlmodel import SQLModel
 
+import app.conversations.models
 import app.ingestion.models  # noqa: F401 - declares the tables being compared
 
 pytestmark = pytest.mark.anyio

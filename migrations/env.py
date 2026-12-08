@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, pool
 from sqlmodel import SQLModel
 
 # Imported for its tables: autogenerate compares the database with them.
+import app.conversations.models
 import app.ingestion.models  # noqa: F401
 from app.core.settings import get_settings
 
