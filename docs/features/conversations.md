@@ -32,7 +32,8 @@ on the `thread_id` of `final`.
 `turn`: the conversation it belongs to, its `position` from 1 (unique per
 conversation), the `question` as the person wrote it, the `final` event's
 `answer`, `refusal`, `sentences` and `citations` (JSONB, in the stream
-contract's shapes), and `created_at`. Deleted with its conversation.
+contract's shapes), its `report` (JSONB, null except for a drafted
+report), and `created_at`. Deleted with its conversation.
 
 ## How a question becomes a turn
 

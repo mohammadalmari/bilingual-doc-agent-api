@@ -59,6 +59,8 @@ class Turn(SQLModel, table=True):
     # The `final` event's sentences and citations, as the stream gave them.
     sentences: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
     citations: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
+    # The `final` event's report, for a drafted report; null for an answer.
+    report: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     created_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),

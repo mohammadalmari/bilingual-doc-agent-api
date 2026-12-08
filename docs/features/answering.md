@@ -39,6 +39,11 @@ reference (`/docs`); the order is fixed here:
    passage it rests on
 4. one `final`
 
+A report ([agent](agent.md#a-report)) has the same events: a `searching`
+status for each section's search, `answering`, then for each paragraph its
+`token` (with the section's heading before its first paragraph) and its
+`citation` events, and `final`.
+
 An `error` ends the stream instead, at any point. A stream ends with
 exactly one `final` or one `error`. A refusal at the threshold comes
 straight after the last search's `status`: the answer model is not asked,
@@ -64,6 +69,12 @@ so there is no `answering` step.
   ([conversations](conversations.md)). It is the only field the route
   adds to what the agent gives; the eval harness, which keeps nothing,
   gets `null`.
+- **`final.report` is set only for a drafted report.** `answer` is then
+  the report's Markdown (`## heading` lines and paragraphs, separated by
+  blank lines, a block mark at a paragraph's start escaped), `sentences`
+  its paragraphs in order, one entry each with its handles, and `report.sections` each heading with its paragraphs. A
+  report's tokens are never taken back: joined, they are `answer`. For an
+  answer and a refusal `report` is `null`.
 - **An `error` message is safe to show.** It never carries the reason;
   that goes to the log, and the log does not carry the question: a
   database error is logged without its parameters

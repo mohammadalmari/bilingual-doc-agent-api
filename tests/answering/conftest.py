@@ -7,7 +7,8 @@ are recorded in `prompts`: one entry per call of the answer model, which is
 what the tests count. Which tool to call (free tool choice) and whether a
 question is one for a table (the fixed router) are the agent's decisions,
 recorded apart in `decisions`. Rewriting a follow-up into a standalone
-question is recorded in `rewrites_asked`.
+question is recorded in `rewrites_asked`. A report's plan and the writing
+of each of its sections are recorded in `plans_asked` and `sections_asked`.
 """
 
 import json
@@ -48,6 +49,9 @@ _SHOWN_TABLE = re.compile(r'<table name="[^"]+">')
 # model does.
 _SHOWN_CONVERSATION = re.compile(r"<conversation>\n(.*)\n</conversation>", re.DOTALL)
 _SHOWN_FOLLOW_UP = re.compile(r"^Follow-up: (.*)$", re.MULTILINE)
+
+# How the app names the report section it asks the model to write.
+_SHOWN_SECTION = re.compile(r"^Section: (.*)$", re.MULTILINE)
 
 
 def shown_passages(prompt: str) -> list[tuple[str, str]]:
@@ -124,9 +128,25 @@ class ScriptedChatModel(BaseChatModel):
     raw_rewrite: str | None = None
     # What each rewrite was asked from, one entry per call.
     rewrites_asked: list[str] = Field(default_factory=list)
+    # A report's plan: (heading, search) per section.
+    report_plan: list[tuple[str, str]] = Field(default_factory=list)
+    # Sent as it is in place of the plan, for replies no schema allows.
+    raw_plan: str | None = None
+    # What it writes for each section, by heading: one Say per paragraph,
+    # citing the shown passage that holds each phrase (none if no passage
+    # does). A heading not here is written with no paragraphs.
+    report_sections: dict[str, list[Say]] = Field(default_factory=dict)
+    # Sent as it is in place of every section, for replies no schema allows.
+    raw_section: str | None = None
+    # Why it says it stopped writing a report's plan, and each section.
+    plan_finish_reason: str = "stop"
+    section_finish_reason: str = "stop"
+    # What each plan and each section was asked from, one entry per call.
+    plans_asked: list[str] = Field(default_factory=list)
+    sections_asked: list[str] = Field(default_factory=list)
     # What this copy of the model is for: set by `bind_tools` and by asking
     # for the router's or the rewrite's schema.
-    role: Literal["answer", "route", "tools", "rewrite"] = "answer"
+    role: Literal["answer", "route", "tools", "rewrite", "plan", "section"] = "answer"
 
     @property
     @override
@@ -142,6 +162,10 @@ class ScriptedChatModel(BaseChatModel):
             return self.model_copy(update={"role": "route"}) | JsonOutputParser()
         if isinstance(schema, dict) and schema.get("title") == "StandaloneQuestion":
             return self.model_copy(update={"role": "rewrite"}) | JsonOutputParser()
+        if isinstance(schema, dict) and schema.get("title") == "ReportPlan":
+            return self.model_copy(update={"role": "plan"}) | JsonOutputParser()
+        if isinstance(schema, dict) and schema.get("title") == "ReportSection":
+            return self.model_copy(update={"role": "section"}) | JsonOutputParser()
         return self | JsonOutputParser()
 
     @override
@@ -167,8 +191,14 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
         prompt = "\n".join(str(message.content) for message in messages)
+        finish_reason = self.finish_reason
         if self.role == "rewrite":
             self.rewrites_asked.append(prompt)
+        elif self.role in ("plan", "section"):
+            (self.plans_asked if self.role == "plan" else self.sections_asked).append(prompt)
+            finish_reason = (
+                self.plan_finish_reason if self.role == "plan" else self.section_finish_reason
+            )
         elif self.role != "answer":
             self.decisions.append(prompt)
             if self.decision_error is not None:
@@ -195,7 +225,7 @@ class ScriptedChatModel(BaseChatModel):
             message=AIMessageChunk(
                 content=pieces[-1],
                 usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
-                response_metadata={"normalized_finish_reason": self.finish_reason},
+                response_metadata={"normalized_finish_reason": finish_reason},
                 chunk_position="last",
             )
         )
@@ -236,12 +266,38 @@ class ScriptedChatModel(BaseChatModel):
             return json.dumps({"route": route})
         if self.role == "rewrite":
             return self._rewrite(prompt)
+        if self.role == "plan":
+            if self.raw_plan is not None:
+                return self.raw_plan
+            planned = [
+                {"heading": heading, "search": search} for heading, search in self.report_plan
+            ]
+            return json.dumps({"sections": planned}, ensure_ascii=False)
+        if self.role == "section":
+            return self._section(prompt)
         if _SHOWN_TABLE.search(prompt):
             assert self.sql is not None, "The model was asked for a query: script its `sql`"
             return json.dumps({"sql": self.sql}, ensure_ascii=False)
         if self.raw_reply is not None:
             return self.raw_reply
         return self._reply(prompt)
+
+    def _section(self, prompt: str) -> str:
+        if self.raw_section is not None:
+            return self.raw_section
+        heading = _SHOWN_SECTION.search(prompt)
+        assert heading, "The model was asked to write a section, but shown no heading"
+        shown = shown_passages(prompt)
+        paragraphs = []
+        for say in self.report_sections.get(heading.group(1), []):
+            cited = [
+                handle
+                for phrase in say.citing
+                for handle in [next((h for h, text in shown if phrase in text), None)]
+                if handle is not None
+            ]
+            paragraphs.append({"text": say.text, "handles": [*cited, *say.handles]})
+        return json.dumps({"paragraphs": paragraphs}, ensure_ascii=False)
 
     def _rewrite(self, prompt: str) -> str:
         if self.raw_rewrite is not None:

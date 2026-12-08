@@ -103,6 +103,16 @@ async def ask(
     - `error`: the question could not be answered; the message is safe to
       show. Nothing follows it.
 
+    Asked for a report on a topic ("Write a report on ..."), the answer is
+    a report: a `searching` status for each section's search, and each
+    paragraph streamed with its citations once checked. `final.answer` is
+    the report's Markdown, `final.sentences` its paragraphs, and
+    `final.report` its sections, each a heading and its cited paragraphs.
+    A section the documents do not support is left out; with none left,
+    the answer is a refusal. `report` is null for any other answer. Only
+    with free tool choice (`FASTAPI_AGENT_MODE=tools`); with the router a
+    report request is answered as a question.
+
     A stream ends with exactly one `final` or one `error`. A question that
     ends in an `error` is not kept: without `thread_id`, no conversation is
     started.

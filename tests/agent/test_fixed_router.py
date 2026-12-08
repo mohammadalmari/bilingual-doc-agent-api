@@ -85,3 +85,19 @@ async def test_a_table_question_queries_one_table_once(
     assert len(chat_model.prompts) == 2
     [final] = named(events, "final")
     assert final["usage"] == {"input_tokens": 3 * 120, "output_tokens": 3 * 30}
+
+
+async def test_a_report_asked_of_the_router_is_answered_as_a_question(
+    client: AsyncClient, english_report: str, chat_model: ScriptedChatModel
+) -> None:
+    """The router has no `draft_report`: a report request gets an ordinary answer."""
+    chat_model.script = [PIPELINE]
+    chat_model.report_plan = [("Network maintenance", "kilometres")]
+
+    events = await ask(client, "Write a report on the authority's pipeline work.")
+
+    assert steps(events) == ["searching", "answering"]
+    [final] = named(events, "final")
+    assert final["refusal"] is False
+    assert final["report"] is None
+    assert chat_model.plans_asked == []

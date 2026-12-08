@@ -115,7 +115,8 @@ def _locator(passage: Passage) -> Locator:
     return PageLocator(page=location.number, page_label=location.label)
 
 
-def _citation(handle: str, passage: Passage) -> Citation:
+def cite(handle: str, passage: Passage) -> Citation:
+    """What a handle shown for this question stands for: its passage's document and place."""
     return Citation(
         handle=handle,
         document_id=passage.document_id,
@@ -218,7 +219,7 @@ class _AnswerInProgress:
             return
         self.sentences.append(Sentence(text=text.strip(), handles=shown))
         for handle in shown:
-            citation = _citation(handle, self._passages[handle])
+            citation = cite(handle, self._passages[handle])
             self.citations.setdefault(handle, citation)
             yield CitationEvent(**citation.model_dump())
 

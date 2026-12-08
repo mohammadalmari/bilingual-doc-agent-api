@@ -2,12 +2,15 @@
 The agent's two graphs, one per mode, and the entry point both the route
 and the eval harness call: `answer_question`.
 
-Free tool choice (`tools`): the model, given both tools, calls what it
+Free tool choice (`tools`): the model, given the tools, calls what it
 chooses, as often as it chooses up to `MAX_TOOL_ROUNDS` rounds, and then
-the answering step runs over everything found.
+the answering step runs over everything found. When it asks for a report
+(`draft_report`), the report is drafted instead (``app.agent.report``),
+and that is the answer.
 
     START -> choose -> (a tool call?) -> use_tools -> (rounds left?) -> choose ...
                     -> (none) -> answer -> END       -> (none) -> answer -> END
+                                                     -> (a report?) -> report -> END
 
 A follow-up, asked with its conversation's earlier turns, is first
 rewritten into a standalone question (``app.agent.rewrite``); both graphs
@@ -22,7 +25,9 @@ answering step.
     START -> search -> route -> answer -> END
 
 Every step a tool runs is a `status` event (`searching`, `querying`), then
-`answering`; the stream contract has no other steps. The answering step is
+`answering`; the stream contract has no other steps. A report's searches
+are each `searching`. The fixed router has no `draft_report`: a report
+asked for there is answered as a question. The answering step is
 the same in both, `answer_from_passages`: passage handles, handle
 validation and both refusal layers are as they were before the agent.
 """
@@ -49,8 +54,18 @@ from pydantic import BaseModel, ValidationError
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.agent.prompt import ROUTE_SCHEMA, build_agent_messages, build_route_messages
+from app.agent.report import draft_report
 from app.agent.rewrite import PastTurn, follow_up_language, standalone_question
-from app.agent.tools import MAX_TOOL_CALLS, QUERY_TABLE, SEARCH_DOCUMENTS, TOOLS, Found, Tools
+from app.agent.tools import (
+    DRAFT_REPORT,
+    MAX_TOOL_CALLS,
+    QUERY_TABLE,
+    SEARCH_DOCUMENTS,
+    TOOLS,
+    DraftReport,
+    Found,
+    Tools,
+)
 from app.answering.events import (
     AnswerEvent,
     CitationEvent,
@@ -117,6 +132,8 @@ class State:
     messages: Annotated[list[AnyMessage], add_messages] = field(default_factory=list)
     # How many times the model has been asked which tool to call.
     rounds: int = 0
+    # The topic of the report the model asked for (free tool choice), if it did.
+    report_topic: str | None = None
 
 
 # --- free tool choice --------------------------------------------------------
@@ -155,7 +172,10 @@ def _after_choice(state: State) -> Literal["use_tools", "answer"]:
     return "use_tools" if isinstance(last, AIMessage) and last.tool_calls else "answer"
 
 
-def _after_tools(state: State) -> Literal["choose", "answer"]:
+def _after_tools(state: State) -> Literal["choose", "answer", "report"]:
+    # A report is the answer: once asked for, nothing else is chosen.
+    if state.report_topic is not None:
+        return "report"
     # The model is not asked again once it has had its rounds: what it
     # chose then would not be run.
     return "choose" if state.rounds < MAX_TOOL_ROUNDS else "answer"
@@ -167,6 +187,7 @@ async def _use_tools(state: State, runtime: Runtime[Context]) -> dict[str, objec
     if not isinstance(last, AIMessage):  # pragma: no cover - only after the model's call
         return {}
     replies: list[AnyMessage] = []
+    topic = state.report_topic
     for call in last.tool_calls:
         name = call["name"]
         if not runtime.context.found.take_call():
@@ -175,11 +196,23 @@ async def _use_tools(state: State, runtime: Runtime[Context]) -> dict[str, objec
             content = f"Not run: this question has had its {MAX_TOOL_CALLS} tool calls."
             replies.append(ToolMessage(content, tool_call_id=call["id"] or name, name=name))
             continue
+        if name == DRAFT_REPORT:
+            # Drafted as the graph's last step, once; its own searches are
+            # shown as they run.
+            content = "The report is drafted next."
+            try:
+                asked = DraftReport.model_validate(call["args"])
+            except ValidationError as invalid:
+                content = f"The arguments are not valid: {invalid.errors(include_input=False)}"
+            else:
+                topic = topic or asked.topic
+            replies.append(ToolMessage(content, tool_call_id=call["id"] or name, name=name))
+            continue
         if (step := _TOOL_STEPS.get(name)) is not None:
             runtime.stream_writer(StatusEvent(step=step))
         content = await runtime.context.tools.run(name, call["args"])
         replies.append(ToolMessage(content, tool_call_id=call["id"] or name, name=name))
-    return {"messages": replies}
+    return {"messages": replies, "report_topic": topic}
 
 
 # --- the fixed router --------------------------------------------------------
@@ -273,6 +306,21 @@ async def _answer(state: State, runtime: Runtime[Context]) -> dict[str, object]:
     return {}
 
 
+async def _report(state: State, runtime: Runtime[Context]) -> dict[str, object]:
+    """The report the model asked for, in place of an answer."""
+    context = runtime.context
+    if state.report_topic is None:  # pragma: no cover - only after a report was asked for
+        return {}
+    async for event in draft_report(
+        state.report_topic,
+        tools=context.tools,
+        chat_model=context.chat_model,
+        language=context.language,
+    ):
+        runtime.stream_writer(event)
+    return {}
+
+
 @cache
 def build_graph(mode: AgentMode) -> CompiledStateGraph[State, Context, State, State]:
     """The graph of one mode. It holds no state: one serves every question."""
@@ -283,6 +331,8 @@ def build_graph(mode: AgentMode) -> CompiledStateGraph[State, Context, State, St
         case "tools":
             graph.add_node("choose", _choose)
             graph.add_node("use_tools", _use_tools)
+            graph.add_node("report", _report)
+            graph.add_edge("report", END)
             graph.add_edge(START, "choose")
             graph.add_conditional_edges("choose", _after_choice)
             graph.add_conditional_edges("use_tools", _after_tools)
